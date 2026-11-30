@@ -272,6 +272,17 @@ describe('the read and the taps', () => {
     expect(await (await getPhoto(second))!.text()).toBe('second')
   })
 
+  it('stores a photo as its bytes, not a Blob, which private WebKit tabs refuse, and still opens one saved as a Blob', async () => {
+    await addRun(run('bytes', 7010))
+    const key = (await takePhoto(on('id-bytes'), jpeg('taken')))!
+    const db = createStore('pathoscan-photos', 'photos')
+    expect(await get(key, db)).not.toBeInstanceOf(Blob)
+    const photo = (await getPhoto(key))!
+    expect([photo.type, await photo.text()]).toEqual(['image/jpeg', 'taken'])
+    await set('id-bytes/old', jpeg('saved before'), db)
+    expect(await (await getPhoto('id-bytes/old'))!.text()).toBe('saved before')
+  })
+
   it('deletes the photo it saved when the run update fails', async () => {
     // A run deleted meanwhile makes the update reject, as a full disk (QuotaExceededError) would.
     await expect(takePhoto(on('id-gone'), jpeg('orphan'))).rejects.toThrow()

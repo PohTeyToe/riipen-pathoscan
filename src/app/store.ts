@@ -18,7 +18,16 @@ const runs = () => (db ??= createStore('pathoscan-field', 'runs'))
 let photoDb: UseStore | undefined
 const photos = () => (photoDb ??= createStore('pathoscan-photos', 'photos'))
 
-export const getPhoto = (key: string) => get<Blob>(key, photos())
+/**
+ * A photo as stored: its bytes and type. WebKit refuses a Blob in IndexedDB in a private tab (and Playwright's
+ * WebKit sessions are private), so a Blob made every save fail there. A photo saved before is a Blob.
+ */
+type StoredPhoto = Blob | { type: string; bytes: ArrayBuffer }
+
+export async function getPhoto(key: string): Promise<Blob | undefined> {
+  const p = await get<StoredPhoto>(key, photos())
+  return p && (p instanceof Blob ? p : new Blob([p.bytes], { type: p.type }))
+}
 
 export const addRun = (run: Run) => set(run.id, run, runs())
 /** True for a run saved by a newer app (another tab already updated). This page leaves it alone and offers Reload. */
@@ -95,7 +104,8 @@ export const startTimer = (seen: Seen, step: string, at: number) =>
  */
 export async function takePhoto(seen: Seen, jpeg: Blob): Promise<string | null> {
   const key = `${seen.id}/${crypto.randomUUID()}`
-  await set(key, jpeg, photos())
+  const photo: StoredPhoto = { type: jpeg.type, bytes: await jpeg.arrayBuffer() }
+  await set(key, photo, photos())
   let old: string | undefined
   let taken: boolean
   try {
