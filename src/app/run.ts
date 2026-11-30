@@ -24,9 +24,10 @@ export interface StepProgress {
  * schema 3 recounts a run under its own treatAt on every tap, so it must not write to a run this app has opened.
  * Schema 5 has schema 4's shape, but a run may be of a test with no spray rule, or have fewer than ten tubes, no
  * `rule` and no taps before its read: an app of schema 4 would show it as ten tubes under the Sclerotinia rule,
- * so it must not open one.
+ * so it must not open one. Schema 6 adds `readBuild`: an app of schema 5 keeps a field it doesn't know through
+ * its own retake and read, so the run would name the build before as the one that read the new photo.
  */
-export const SCHEMA = 5
+export const SCHEMA = 6
 
 export interface Run {
   schema: typeof SCHEMA
@@ -58,8 +59,11 @@ export interface Run {
    */
   rule?: { treatAt: number }
   outcome?: Outcome
+  /** package.json's version when the run was made: 1.0.0 on every build so far. */
   appVersion: string
   readerVersion: string
+  /** The build (__APP_BUILD__, as Runs shows it) that read the photo. None on a run read before schema 6. */
+  readBuild?: string
 }
 
 export function newRun(assay: Assay, input: Pick<Run, 'field' | 'notes' | 'gps'>, now = Date.now(), id: string = crypto.randomUUID()): Run {
@@ -93,6 +97,7 @@ export function withStep(run: Run, stepId: string, patch: Partial<StepProgress>)
 /** A run as IndexedDB may hold it: the current shape, or one saved by an older app. */
 export type StoredRun =
   | Run
+  | (Omit<Run, 'schema'> & { schema: 5 })
   | (Omit<Run, 'schema'> & { schema: 4 })
   | (Omit<Run, 'schema'> & { schema: 3 })
   | (Omit<Run, 'schema' | 'take'> & { schema: 2 })
@@ -108,7 +113,7 @@ const SCHEMA_1_STEPS: Record<string, string[]> = { sclerotinia: ['preheat', 'lab
  */
 export function upgrade(run: StoredRun): Run {
   if (run.schema === SCHEMA) return run
-  if (run.schema === 4 || run.schema === 3) return { ...run, schema: SCHEMA }
+  if (run.schema === 5 || run.schema === 4 || run.schema === 3) return { ...run, schema: SCHEMA }
   if (run.schema === 2) return { ...run, schema: SCHEMA, take: 0 }
   const ids = SCHEMA_1_STEPS[run.assay] ?? []
   const steps: Run['steps'] = Object.fromEntries(run.steps.flatMap((s, i) => (ids[i] ? [[ids[i], s]] : [])))

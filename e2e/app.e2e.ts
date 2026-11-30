@@ -600,7 +600,7 @@ test('a run saved by a newer version of the app is left alone, and Reload is off
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto('/app.html')
   await expect(page.getByRole('heading', { name: 'Runs', exact: true })).toBeVisible()
-  const future = { schema: 6, id: 'saved-by-a-newer-app', field: 'Future', createdAt: Date.now(), steps: 'a shape this app has never seen' }
+  const future = { schema: 7, id: 'saved-by-a-newer-app', field: 'Future', createdAt: Date.now(), steps: 'a shape this app has never seen' }
   await storeRaw(page, future)
   await page.reload()
   await expect(page.getByRole('status')).toContainText('New version ready.')
@@ -792,6 +792,9 @@ test('under a warm lamp at one end of the rack, the reader holds the tubes it ca
   expect(calls.filter((c, i) => c !== 'Held' && c !== truth[i])).toEqual([])
   expect([calls[6], calls[9]]).not.toContain('Negative')
   expect(column('Reader version')).toEqual(Array(10).fill(READER_VERSION))
+  // The build that read it, as Runs names it and the service worker serves it.
+  const { build } = await (await page.request.get('/app-version.json')).json()
+  expect(column('Build')).toEqual(Array(10).fill(build))
 })
 
 for (const [seed, acidic] of [
@@ -1034,7 +1037,7 @@ declare global {
 
 test("an old tab of an earlier app (schema 2) can't change a run this app has opened, and is offered Reload", async ({ page, context }) => {
   // The live app's store binds a tap to no photo. Left open on a result while this app retakes and reads
-  // another photo, its Yellow was written to the new photo's result. This app stores the run as schema 5 once
+  // another photo, its Yellow was written to the new photo's result. This app stores the run as schema 6 once
   // it opens it, and that store leaves alone a run of a schema over its own.
   await page.goto('/app.html')
   await toPhoto(page, 'Live tab')
@@ -1060,7 +1063,7 @@ test("an old tab of an earlier app (schema 2) can't change a run this app has op
   // This app opens the run, retakes it and reads a photo with less light: two positives, sample 1 held.
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Photo not read', exact: true })).toBeVisible()
-  expect(await storedRun(page, id)).toMatchObject({ schema: 5, take: 0 })
+  expect(await storedRun(page, id)).toMatchObject({ schema: 6, take: 0 })
   await page.getByRole('button', { name: 'Retake photo' }).click()
   await page.getByRole('button', { name: 'Back' }).click()
   await page.getByRole('button', { name: 'Done' }).click()

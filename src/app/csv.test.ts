@@ -89,7 +89,7 @@ describe('a CSV cell', () => {
 
 describe('the run CSV', () => {
   it('has a BOM, a header and one row per tube in label order, run fields on every row', () => {
-    const rows = table(readRun(['pos', 'pos', 'neg', 'neg', 'pos', 'neg', 'neg', 'neg'], {}, 'ok', { gps: { lat: 52.123456, lon: -106.654321, acc: 8.6 } }))
+    const rows = table(readRun(['pos', 'pos', 'neg', 'neg', 'pos', 'neg', 'neg', 'neg'], {}, 'ok', { gps: { lat: 52.123456, lon: -106.654321, acc: 8.6 }, readBuild: 'f631ef9' }))
     expect(rows).toHaveLength(10)
     expect(column(rows, 'Tube')).toEqual(['POS', 'NEG', '1', '2', '3', '4', '5', '6', '7', '8'])
     expect(rows[0]).toEqual({
@@ -111,6 +111,7 @@ describe('the run CSV', () => {
       Longitude: '-106.65432',
       'Accuracy (m)': '9',
       'App version': rows[0]['App version'],
+      Build: 'f631ef9',
       'Reader version': READER_VERSION,
       'Run ID': 'run-1',
     })
@@ -133,6 +134,13 @@ describe('the run CSV', () => {
     const run = readRun(['pos', 'neg', 'neg', 'neg', 'neg', 'neg', 'neg', 'neg'], {})
     expect(new Set(column(table(run), 'Reader version'))).toEqual(new Set([READER_VERSION]))
     expect(new Set(column(table({ ...run, readerVersion: '1' }), 'Reader version'))).toEqual(new Set(['1']))
+  })
+
+  it('gives each run the build that read it, and a run read before builds were saved none', () => {
+    const run = readRun(['pos', 'neg', 'neg', 'neg', 'neg', 'neg', 'neg', 'neg'], {})
+    expect(new Set(column(table({ ...run, readBuild: 'a1b2c3d' }), 'Build'))).toEqual(new Set(['a1b2c3d']))
+    expect(run).not.toHaveProperty('readBuild')
+    expect(new Set(column(table(run), 'Build'))).toEqual(new Set(['']))
   })
 
   it("shows the grower's call on a held tube, counts it, and leaves an uncalled one held", () => {

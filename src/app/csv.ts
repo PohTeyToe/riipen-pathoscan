@@ -28,7 +28,7 @@ export function cell(v: Cell): string {
   return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s
 }
 
-const HEADER = ['Field', 'Test', 'Date', 'Time', 'Result', 'Positives', 'Samples', 'Treat at', 'Tube', 'Reader call', 'Grower call', 'Final call', 'Notes', 'Reader warnings', 'Latitude', 'Longitude', 'Accuracy (m)', 'App version', 'Reader version', 'Run ID']
+const HEADER = ['Field', 'Test', 'Date', 'Time', 'Result', 'Positives', 'Samples', 'Treat at', 'Tube', 'Reader call', 'Grower call', 'Final call', 'Notes', 'Reader warnings', 'Latitude', 'Longitude', 'Accuracy (m)', 'App version', 'Build', 'Reader version', 'Run ID']
 
 /** The CSV for a read run: a UTF-8 BOM (so Excel reads accents right), a header, then one row per tube in label order. */
 export function runCsv(run: Run): string {
@@ -58,6 +58,7 @@ export function runCsv(run: Run): string {
       run.gps && Number(run.gps.lon.toFixed(5)),
       run.gps && Math.round(run.gps.acc),
       run.appVersion,
+      run.readBuild,
       run.readerVersion,
       run.id,
     ]

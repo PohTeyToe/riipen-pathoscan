@@ -114,14 +114,15 @@ export async function takePhoto(seen: Seen, jpeg: Blob): Promise<string | null> 
 }
 
 /**
- * Stores the confirmed rings, their roles and the read of the run's photo, with an empty call per tube and
- * what the read comes to under treatAt (none: no advice). Refused (false) if the run is already read.
+ * Stores the confirmed rings, their roles and the read of the run's photo, with an empty call per tube, what
+ * the read comes to under treatAt (none: no advice) and the build that read it. Refused (false) if the run is
+ * already read.
  */
 export const saveRead = (seen: Seen, regions: Region[], roles: Role[], read: RunRead, treatAt: number | undefined) =>
   change(seen, (run) => {
     if (run.read || !run.photoKey) return null
     const taps = roles.map(() => null)
-    return { ...run, regions, roles, read, taps, readerVersion: READER_VERSION, ...tally(read, roles, taps, treatAt) }
+    return { ...run, regions, roles, read, taps, readerVersion: READER_VERSION, readBuild: __APP_BUILD__, ...tally(read, roles, taps, treatAt) }
   })
 
 /**
@@ -133,7 +134,7 @@ export async function retakePhoto(seen: Seen): Promise<boolean> {
   const done = await change(seen, (run) => {
     if (!run.photoKey) return null
     old = run.photoKey
-    const { photoKey: _photo, regions: _regions, roles: _roles, read: _read, readerPositives: _rp, tappedPositives: _tp, rule: _rule, outcome: _outcome, ...rest } = run
+    const { photoKey: _photo, regions: _regions, roles: _roles, read: _read, readerPositives: _rp, tappedPositives: _tp, rule: _rule, outcome: _outcome, readBuild: _build, ...rest } = run
     return { ...rest, take: run.take + 1, taps: [] }
   })
   if (done && old) await del(old, photos())

@@ -14,9 +14,9 @@ const run = (field: string, createdAt: number) => newRun(sclerotinia, { field, n
 const on = (id: string, take = 0): Seen => ({ id, take })
 
 describe('a new run', () => {
-  it('follows the schema-5 shape: no step started, no photo taken, no taps until the read says how many tubes, no outcome', () => {
+  it('follows the schema-6 shape: no step started, no photo taken, no taps until the read says how many tubes, no outcome', () => {
     const r = newRun(sclerotinia, { field: '  North 40 ', notes: ' wet ' }, 5, 'a')
-    expect(SCHEMA).toBe(5)
+    expect(SCHEMA).toBe(6)
     expect(r).toMatchObject({ schema: SCHEMA, take: 0, id: 'a', assay: 'sclerotinia', field: 'North 40', notes: 'wet', createdAt: 5, steps: {} })
     expect(r.taps).toEqual([])
     expect(r.outcome).toBeUndefined()
@@ -186,7 +186,8 @@ describe('a run saved by the app before photo takes (schema 2)', () => {
 })
 
 // Schema 3: the app that took a threshold on every tap. Schema 4: the app that read only ten-tube runs.
-describe.each([3, 4])('a run saved by the schema-%i app', (schema) => {
+// Schema 5: the app that saved no build with a read.
+describe.each([3, 4, 5])('a run saved by the schema-%i app', (schema) => {
   it('is stored as the current schema once opened, with nothing else changed, out of reach of that app', async () => {
     const db = createStore('pathoscan-field', 'runs')
     const old = { ...run(`schema-${schema}`, 960), schema, take: 1, photoKey: `id-schema-${schema}/p`, taps: Array(10).fill(null) }
@@ -282,8 +283,17 @@ describe('the read and the taps', () => {
     const seen = await readRun('read', 7100)
     expect(await saveRead(seen, regions, roles, read(Array(8).fill('pos')), 3)).toBe(false)
     const r = await getRun('id-read')
-    expect(r).toMatchObject({ take: 1, read: twoHeld, roles, regions, readerPositives: 2, tappedPositives: 0, rule: { treatAt: 3 }, readerVersion: READER_VERSION })
+    expect(r).toMatchObject({ take: 1, read: twoHeld, roles, regions, readerPositives: 2, tappedPositives: 0, rule: { treatAt: 3 }, readerVersion: READER_VERSION, readBuild: __APP_BUILD__ })
     expect(r?.outcome).toBeUndefined()
+  })
+
+  it('keeps the build that read a run when a later build opens it and takes a tap on it', async () => {
+    const seen = await readRun('build', 7120)
+    const db = createStore('pathoscan-field', 'runs')
+    await set(seen.id, { ...seen, readBuild: 'an-earlier-build' }, db)
+    expect(await getRun(seen.id)).toMatchObject({ readBuild: 'an-earlier-build' })
+    expect(await setTap(seen, 4, 'pos')).toBe(true)
+    expect(await getRun(seen.id)).toMatchObject({ readBuild: 'an-earlier-build', taps: [null, null, null, null, 'pos', ...Array(5).fill(null)] })
   })
 
   it("won't let a stale tab photograph a run another tab has read: its photo is dropped, the read one kept", async () => {
@@ -318,7 +328,7 @@ describe('the read and the taps', () => {
     expect(await setTap(on('id-retake', 1), 4, 'pos')).toBe(true)
     expect(await retakePhoto(on('id-retake', 1))).toBe(true)
     const r = (await getRun('id-retake'))!
-    for (const k of ['photoKey', 'regions', 'roles', 'read', 'readerPositives', 'tappedPositives', 'rule', 'outcome']) expect(r).not.toHaveProperty(k)
+    for (const k of ['photoKey', 'regions', 'roles', 'read', 'readerPositives', 'tappedPositives', 'rule', 'outcome', 'readBuild']) expect(r).not.toHaveProperty(k)
     expect(r.take).toBe(2)
     expect(r.taps).toEqual([])
     expect(r.steps.cool).toEqual({ done: true })
