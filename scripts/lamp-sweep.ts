@@ -14,12 +14,13 @@
 // --darken-mixed, those read on every lamp and cast at every --mixed step. An empty list reads none. Lamps and
 // casts light the scene before the camera clips, as real ones do (synth.ts photograph). --root reads with
 // another checkout's reader (a release, say); the photos always come from this checkout, so two roots read
-// the same pixels. --vs counts the tubes this read calls wrong that another sweep's JSON (same jobs) read
+// the same pixels. A root from before Nov 27 is tapped by its own build's rule, as the first line out says. --vs counts the tubes this read calls wrong that another sweep's JSON (same jobs) read
 // right or held.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { chromium } from '@playwright/test'
 import { createServer } from 'vite'
+import type { Region } from '../src/lib/find'
 
 const arg = (name: string) => {
   const i = process.argv.indexOf(`--${name}`)
@@ -112,6 +113,11 @@ const base = server.resolvedUrls!.local[0]
 const fromHere = (path: string) => `/@fs/${resolve(here, path).replaceAll('\\', '/')}`
 const synthUrl = fromHere('src/lib/synth.ts')
 const growerUrl = fromHere('scripts/grower.ts')
+// A reader from before Nov 27 (no ringShape) took taps by its own rule: a missed tube or a stray ring judged by
+// ringAt and a reach, and tapRings given that reach. Its runs are tapped that way, as that build's sweep did,
+// never with this checkout's grower, which would pass off the new rule as that build's.
+const ownTaps = typeof (await server.ssrLoadModule('/src/app/reader.ts')).ringShape !== 'function'
+const taps = ownTaps ? "the root's own rule from before Nov 27 (ringAt and a reach)" : "this checkout's scripts/grower.ts"
 const browser = await chromium.launch()
 const results = new Map<string, Read>()
 const t0 = Date.now()
@@ -124,13 +130,12 @@ async function worker(queue: Job[]) {
   await page.goto(new URL('/__sweep.html', base).href)
   for (let job = queue.shift(); job; job = queue.shift()) {
     const read: Read = await page.evaluate(
-      async ({ job: { seed, layout, lamp, cast, ev, darken }, synthUrl, growerUrl }) => {
+      async ({ job: { seed, layout, lamp, cast, ev, darken }, synthUrl, growerUrl, ownTaps }) => {
         const load = (path: string) => import(/* @vite-ignore */ path)
         const reader: typeof import('../src/app/reader') = await load('/src/app/reader.ts')
         const { encodePhoto }: typeof import('../src/app/camera') = await load('/src/app/camera.ts')
         const { loadImage }: typeof import('../src/lib/photo') = await load('/src/lib/photo.ts')
         const synth: typeof import('../src/lib/synth') = await load(synthUrl)
-        const taps: typeof import('./grower') = await load(growerUrl)
 
         const run = synth.makeRun(seed)
         const own = run.ev
@@ -142,14 +147,37 @@ async function worker(queue: Job[]) {
         canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(photo.data), photo.width, photo.height), 0, 0)
         const img = await loadImage(await encodePhoto(await canvas.convertToBlob({ type: 'image/png' })))
 
-        // The grower's taps.
-        const { fixRings, label } = taps.grower(reader, img.width)
-        const fixed = fixRings(reader.findRings(img), pts)
-        if (!fixed.rings) return { error: fixed.error }
-        const { rings } = fixed
-        const order = label(rings, pts)
-        if (!order) return { error: 'taps did not give one ring per tube' }
-        const r = reader.readTubes(img, order.map((i) => rings[i]), reader.ROLES)
+        // The grower's taps: the rings in label order, or why there are none.
+        const tap = async (): Promise<{ error: string } | { rings: Region[]; order: number[] }> => {
+          if (ownTaps) {
+            // That build's rule; its tapRings took a reach in place of the photo's width.
+            const old = reader as unknown as { tapRings: (r: Region[], x: number, y: number, reach: number) => Region[] }
+            const reach = (reader.REACH_PX * img.width) / 390
+            let rings = reader.findRings(img)
+            const hits = () => pts.map((p) => reader.ringAt(rings, ...p, reach))
+            for (;;) {
+              const hit = hits()
+              const bad = rings.findIndex((_, i) => hit.filter((x) => x === i).length !== 1)
+              if (bad < 0) break
+              const before = rings.length
+              rings = old.tapRings(rings, rings[bad].cx, rings[bad].cy, reach)
+              if (rings.length !== before - 1) return { error: 'a tap did not remove a ring' }
+            }
+            for (const p of pts) if (reader.ringAt(rings, ...p, reach) < 0) rings = old.tapRings(rings, ...p, reach)
+            const order = pts.reduce<number[]>((o, p) => reader.tapInOrder(o, reader.ringAt(rings, ...p, reach)), [])
+            if (rings.length !== pts.length || order.includes(-1)) return { error: 'taps did not give one ring per tube' }
+            return { rings, order }
+          }
+          const taps: typeof import('./grower') = await load(growerUrl)
+          const { fixRings, label } = taps.grower(reader, img.width)
+          const fixed = fixRings(reader.findRings(img), pts)
+          if (!fixed.rings) return { error: fixed.error }
+          const order = label(fixed.rings, pts)
+          return order ? { rings: fixed.rings, order } : { error: 'taps did not give one ring per tube' }
+        }
+        const tapped = await tap()
+        if ('error' in tapped) return tapped
+        const r = reader.readTubes(img, tapped.order.map((i) => tapped.rings[i]), reader.ROLES)
         return {
           status: r.status,
           flags: r.flags,
@@ -163,7 +191,7 @@ async function worker(queue: Job[]) {
           ev: own,
         }
       },
-      { job, synthUrl, growerUrl },
+      { job, synthUrl, growerUrl, ownTaps },
     )
     results.set(key(job), read)
     if (results.size % 500 === 0 || results.size === 8) console.error(`${results.size} of ${jobs.length} read, ${Math.round((Date.now() - t0) / 1000)} s`)
@@ -227,11 +255,11 @@ const table = (title: string, t: Record<string, Row>) => {
       `${k.padEnd(30)} ${String(r.samples).padStart(7)} ${String(r.wrong).padStart(6)} ${String(r.flips).padStart(6)} ${vs ? String(r.newly).padStart(6) + ' ' : ''}${pct(r).padStart(6)} ${String(r.failed).padStart(7)} ${String(r.errors).padStart(7)}`,
     )
 }
-console.error(`root ${root}, ${seeds.length} seeds, ${jobs.length} photos, ${Math.round((Date.now() - t0) / 1000)} s`)
+console.error(`root ${root}, ${seeds.length} seeds, ${jobs.length} photos, ${Math.round((Date.now() - t0) / 1000)} s; taps by ${taps}`)
 if (process.argv.includes('--rows')) table('change', rows)
 table('family', families)
 table('even light, by own exposure', evenBy)
 console.error(`flips: ${flips.length} (${flips.filter((f) => f.even !== 'held').length} read right in even light, the rest held)${vs ? `; newly wrong against ${vsPath}: ${newly.length}` : ''}`)
 for (const f of flips) console.error('flip', JSON.stringify(f))
 for (const f of newly) console.error('newly', JSON.stringify(f))
-if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ root, seeds, rows, families, evenBy, flips, newly, reads: Object.fromEntries(results) }) + '\n')
+if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ root, taps, seeds, rows, families, evenBy, flips, newly, reads: Object.fromEntries(results) }) + '\n')
