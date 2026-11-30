@@ -54,7 +54,7 @@ export default defineConfig({
       manifest: false,
       workbox: {
         // Images too: the guide's drawings, or a photo swapped in for one.
-        globPatterns: ['app.html', 'app.webmanifest', 'app-version.json', 'app-icon-*.png', 'assets/*.{js,css,woff2,svg,png,jpg,jpeg,webp}'],
+        globPatterns: ['app.html', 'app.webmanifest', 'app-version.json', 'app-icon-*.png', 'favicon.svg', 'assets/*.{js,css,woff2,svg,png,jpg,jpeg,webp}'],
         // Precache only what app.html loads, so the demo's chunks and fonts stay out.
         manifestTransforms: [async (entries) => ({ manifest: entries.filter((e) => !e.url.startsWith('assets/') || appFiles.has(e.url)), warnings: [] })],
         navigateFallback: '/app.html',

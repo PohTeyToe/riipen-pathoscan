@@ -31,9 +31,11 @@ test('the field app installs its service worker, works offline and keeps a timer
   await expect(page.getByRole('heading', { name: 'Runs', exact: true })).toBeVisible()
   await page.evaluate(() => navigator.serviceWorker.ready)
 
-  // The precache holds the app and none of the demo.
+  // The precache holds the app, every icon its manifest lists, and none of the demo.
   const cached = await precached(page)
   expect(cached.some((u) => u.startsWith('/app.html'))).toBe(true)
+  const { icons } = await (await page.request.get('/app.webmanifest')).json()
+  expect(icons.map((i: { src: string }) => i.src).filter((src: string) => !cached.includes(src))).toEqual([])
   expect(cached.filter((u) => u === '/' || u.startsWith('/index.html') || u.startsWith('/assets/index-'))).toEqual([])
 
   await context.setOffline(true)
