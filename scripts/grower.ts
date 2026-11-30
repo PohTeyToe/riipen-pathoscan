@@ -31,6 +31,7 @@ export function grower(reader: Reader, width: number) {
   }
   return {
     fix,
+    ringOn,
     /** A tap on ring i while fixing rings, to take it off. */
     tapOff: (rings: Region[], i: number) => fix(rings, middle(rings[i])),
     /**
