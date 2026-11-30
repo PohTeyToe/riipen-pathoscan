@@ -113,11 +113,11 @@ const base = server.resolvedUrls!.local[0]
 const fromHere = (path: string) => `/@fs/${resolve(here, path).replaceAll('\\', '/')}`
 const synthUrl = fromHere('src/lib/synth.ts')
 const growerUrl = fromHere('scripts/grower.ts')
-// A reader from before Nov 27 (no ringShape) took taps by its own rule: a missed tube or a stray ring judged by
-// ringAt and a reach, and tapRings given that reach. Its runs are tapped that way, as that build's sweep did,
-// never with this checkout's grower, which would pass off the new rule as that build's.
-const ownTaps = typeof (await server.ssrLoadModule('/src/app/reader.ts')).ringShape !== 'function'
-const taps = ownTaps ? "the root's own rule from before Nov 27 (ringAt and a reach)" : "this checkout's scripts/grower.ts"
+// A reader from before tubeAt took taps by its own rule: a missed tube or a stray ring judged by ringAt and a
+// reach, and its tapRings (given that reach before Nov 27, the photo's width after). Its runs are tapped that
+// way, never with this checkout's grower, which would pass off the new rule as that build's.
+const ownTaps = typeof (await server.ssrLoadModule('/src/app/reader.ts')).tubeAt !== 'function'
+const taps = ownTaps ? "the root's own rule from before tubeAt (ringAt and tapRings)" : "this checkout's scripts/grower.ts"
 const browser = await chromium.launch()
 const results = new Map<string, Read>()
 const t0 = Date.now()
@@ -150,30 +150,34 @@ async function worker(queue: Job[]) {
         // The grower's taps: the rings in label order, or why there are none.
         const tap = async (): Promise<{ error: string } | { rings: Region[]; order: number[] }> => {
           if (ownTaps) {
-            // That build's rule; its tapRings took a reach in place of the photo's width.
-            const old = reader as unknown as { tapRings: (r: Region[], x: number, y: number, reach: number) => Region[] }
+            // That build's rule; its tapRings took a reach before Nov 27 (no ringShape), the photo's width after.
+            const old = reader as unknown as {
+              ringAt: (r: Region[], x: number, y: number, reach: number) => number
+              tapRings: (r: Region[], x: number, y: number, ...rest: number[]) => Region[]
+            }
             const reach = (reader.REACH_PX * img.width) / 390
+            const fix = (rs: Region[], x: number, y: number) => old.tapRings(rs, x, y, ...('ringShape' in reader ? [img.width, img.width / 390] : [reach]))
             let rings = reader.findRings(img)
-            const hits = () => pts.map((p) => reader.ringAt(rings, ...p, reach))
+            const hits = () => pts.map((p) => old.ringAt(rings, ...p, reach))
             for (;;) {
               const hit = hits()
               const bad = rings.findIndex((_, i) => hit.filter((x) => x === i).length !== 1)
               if (bad < 0) break
               const before = rings.length
-              rings = old.tapRings(rings, rings[bad].cx, rings[bad].cy, reach)
+              rings = fix(rings, rings[bad].cx, rings[bad].cy)
               if (rings.length !== before - 1) return { error: 'a tap did not remove a ring' }
             }
-            for (const p of pts) if (reader.ringAt(rings, ...p, reach) < 0) rings = old.tapRings(rings, ...p, reach)
-            const order = pts.reduce<number[]>((o, p) => reader.tapInOrder(o, reader.ringAt(rings, ...p, reach)), [])
+            for (const p of pts) if (old.ringAt(rings, ...p, reach) < 0) rings = fix(rings, ...p)
+            const order = pts.reduce<number[]>((o, p) => reader.tapInOrder(o, old.ringAt(rings, ...p, reach)), [])
             if (rings.length !== pts.length || order.includes(-1)) return { error: 'taps did not give one ring per tube' }
             return { rings, order }
           }
           const taps: typeof import('./grower') = await load(growerUrl)
           const { fixRings, label } = taps.grower(reader, img.width)
           const fixed = fixRings(reader.findRings(img), pts)
-          if (!fixed.rings) return { error: fixed.error }
-          const order = label(fixed.rings, pts)
-          return order ? { rings: fixed.rings, order } : { error: 'taps did not give one ring per tube' }
+          if ('error' in fixed) return { error: fixed.error }
+          const order = label(fixed.tubes, pts)
+          return typeof order === 'string' ? { error: order } : { rings: fixed.tubes.map((t) => t.region), order }
         }
         const tapped = await tap()
         if ('error' in tapped) return tapped

@@ -7,7 +7,9 @@ import { grower, PHONE_PX, type Point } from './grower'
 const W = 1400
 const P = W / PHONE_PX
 const at = (x: number, y: number): Point => [x * P, y * P]
-const tube = (x: number, y: number): Region => ({ x0: (x - 3) * P, y0: (y - 3) * P, x1: (x + 3) * P, y1: (y + 3) * P, cx: x * P, cy: y * P })
+/** A found box from (x0, y0) to (x1, y1) CSS px. */
+const box = (x0: number, y0: number, x1: number, y1: number): Region => ({ x0: x0 * P, y0: y0 * P, x1: x1 * P, y1: y1 * P, cx: ((x0 + x1) / 2) * P, cy: ((y0 + y1) / 2) * P })
+const tube = (x: number, y: number) => box(x - 3, y - 3, x + 3, y + 3)
 
 describe("the grower's taps", () => {
   // Five small tubes in a row; the second, 20 CSS px from the first, has no ring.
@@ -16,41 +18,48 @@ describe("the grower's taps", () => {
   const found = xs.filter((x) => x !== 60).map((x) => tube(x, 100))
   const { fixRings, label } = grower(reader, W)
 
-  it("rings a missed tube that sits within its ringed neighbour's reach, and labels each tube its own ring", () => {
-    // Labelling's reach takes the missed tube's tap as the neighbour's ring; a tap while fixing rings it.
-    expect(reader.ringAt(found, ...pts[1], reader.REACH_PX * P)).toBe(0)
+  it('rings a missed tube beside a ringed one, and labels each tube its own ring', () => {
     const fixed = fixRings(found, pts)
     expect(fixed).toMatchObject({ removed: 0, added: 1 })
-    expect(fixed.rings!.slice(0, 4)).toEqual(found)
-    expect(label(fixed.rings!, pts)).toEqual([0, 4, 1, 2, 3])
+    if ('error' in fixed) return
+    expect(fixed.tubes.slice(0, 4)).toEqual(reader.tubesOf(found))
+    expect(label(fixed.tubes, pts)).toEqual([0, 4, 1, 2, 3])
   })
   it('taps off a ring on no tube first', () => {
     const fixed = fixRings([...found, tube(140, 300)], pts)
     expect(fixed).toMatchObject({ removed: 1, added: 1 })
-    expect(label(fixed.rings!, pts)).toEqual([0, 4, 1, 2, 3])
+    if (!('error' in fixed)) expect(label(fixed.tubes, pts)).toEqual([0, 5, 1, 2, 3])
   })
   it('gives no order when a tube is left without a ring', () => {
-    expect(label(found, pts)).toBeNull()
+    expect(label(reader.tubesOf(found), pts)).toBe('tube 2 has no ring')
+  })
+  it("labels at the tube's point, which can sit off the drawn ring's middle", () => {
+    // Liquid 30 x 50 CSS px round centres at 40, 80, 160, 240 and 320; the points on the first two are at 50 and 70.
+    const rings = [40, 80, 160, 240, 320].map((x) => box(x - 15, 75, x + 15, 125))
+    const pts = [50, 70, 160, 240, 320].map((x) => at(x, 100))
+    expect(fixRings(rings, pts)).toEqual({ tubes: reader.tubesOf(rings), removed: 0, added: 0 })
+    expect(label(reader.tubesOf(rings), pts)).toEqual([0, 1, 2, 3, 4])
   })
 })
 
-describe("the grower's labelling taps land where the finger does", () => {
-  it("labels at the tube's point, which can sit off the painted ring's middle", () => {
-    // Liquid 30 x 50 CSS px, painted round centres at 40, 80, 160, 240 and 320; the first two liquids' centres
-    // are at 50 and 70. The painted middles 40 and 80 are past labelling's halfway mark from those centres.
-    const ring = (x: number, cx: number): Region => ({ x0: (x - 15) * P, y0: 75 * P, x1: (x + 15) * P, y1: 125 * P, cx: cx * P, cy: 100 * P })
-    const rings = [ring(40, 50), ring(80, 70), ring(160, 160), ring(240, 240), ring(320, 320)]
-    const pts = [50, 70, 160, 240, 320].map((x) => at(x, 100))
-    const { fixRings, label } = grower(reader, W)
-    expect(fixRings(rings, pts)).toEqual({ rings, removed: 0, added: 0 })
-    expect(label(rings, pts)).toEqual([0, 1, 2, 3, 4])
+describe("the grower's finger: every tap does the same within 2 CSS px of where it lands, or the photo fails", () => {
+  const pts = [40, 140, 240].map((x) => at(x, 100))
+  it('10: fails a photo whose stray ring comes off only on a strip thinner than a finger', () => {
+    // A fleck 1 px wide, half a pixel from a tube: off the fleck, a tap beside it is as near the tube.
+    const found = [tube(40, 100), box(43.5, 98, 44.5, 102), tube(140, 100), tube(240, 100)]
+    expect(grower(reader, W).fixRings(found, pts)).toEqual({ error: 'no finger-sized spot takes off ring 2', removed: 0, added: 0 })
   })
-  it('misses with the app when the reach is too short for the taps', () => {
-    // Small rings, each tapped 5 CSS px from its centre: within the 22 px reach, past a 4 px one.
-    const rings = [40, 140, 240, 340].map((x) => tube(x, 100))
-    const pts = [40, 140, 240, 340].map((x) => at(x + 5, 100))
-    expect(grower(reader, W).label(rings, pts)).toEqual([0, 1, 2, 3])
-    const short = { ...reader, REACH_PX: 4 } as unknown as typeof reader
-    expect(grower(short, W).label(rings, pts)).toBeNull()
+  it('takes off a fleck 2 px wide a pixel from a tube with a tap beyond it', () => {
+    const found = [tube(40, 100), box(44, 97, 46, 102), tube(140, 100), tube(240, 100)]
+    const fixed = grower(reader, W).fixRings(found, pts)
+    expect(fixed).toMatchObject({ removed: 1, added: 0 })
+    if (!('error' in fixed)) expect(fixed.tubes.map((t) => t.ring)).toEqual([true, false, true, true])
+  })
+  it('12: fails a photo whose missed tube sits where a slip of the finger would take off its neighbour', () => {
+    // The missed tube's point is 6 px from the ringed tube beside it: a tap there adds a ring, but 2 px nearer
+    // the neighbour it would take the neighbour's ring off.
+    const found = [tube(40, 100), tube(140, 100), tube(240, 100)]
+    const fixed = grower(reader, W).fixRings(found, [...pts, at(49, 100)])
+    expect(fixed).toEqual({ error: 'no finger-sized tap on tube 4 rings it (a tap there: +)', removed: 0, added: 0 })
   })
 })

@@ -187,11 +187,15 @@ h1 {
   border-top: 2px solid var(--ink);
 }
 /* A line under the buttons, about the primary one. */
-.actions:has(.under) {
+.actions:has(.under:not(:empty)) {
   flex-wrap: wrap;
 }
 .actions .under {
   flex-basis: 100%;
+}
+/* Why the last tap changed nothing. Kept on the page while empty, out of the way, so a screen reader hears it. */
+.actions .under:empty {
+  position: absolute;
 }
 .btn {
   flex: 1;

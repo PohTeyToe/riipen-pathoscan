@@ -1,8 +1,8 @@
 // Runs real photos through the field app's own Photo-screen code, in Chromium: the camera file is re-encoded
 // to the saved JPEG, the saved JPEG is decoded and ringed, hand-placed points stand in for the grower's taps
 // (scripts/grower.ts: tapping off rings on no tube, tapping each tube with no ring of its own, then tapping
-// every tube in label order), and the run is read. Each sample is also read from a ring removed and added back
-// by a tap, as a missed tube would be.
+// every tube in label order, each tap one a finger can surely make), and the run is read. Each sample is also
+// read from a ring added by a tap on its point, as if the finder had missed that tube.
 // Each photo is also turned 180 degrees at full size, pixel for pixel with no re-encode, as if taken from
 // the other side, and run again with the same taps at the turned points. Per label the calls should match:
 // a borderline tube may go to held, but no tube may go from positive to negative or back.
@@ -73,21 +73,25 @@ try {
             return flip ? [img.width - 1 - x, img.height - 1 - y] : [x, y]
           }
           const pts = names.map(pt)
-          const { fix, fixRings, label } = taps.grower(reader, img.width)
+          const { fixRings, label, ringNo } = taps.grower(reader, img.width)
           const found = reader.findRings(img)
           const fixed = fixRings(found, pts)
-          if (!fixed.rings) return { error: fixed.error, found: found.length, removed: fixed.removed, added: fixed.added }
-          const { rings, removed, added } = fixed
+          if ('error' in fixed) return { error: fixed.error, found: found.length, removed: fixed.removed, added: fixed.added }
+          const { tubes, removed, added } = fixed
           // Labelled and read as Continue reads them: the rings in label order, the roles from that order.
-          const labelled = (rs: typeof rings) => {
-            const order = label(rs, pts)
-            return order && { order, read: reader.readTubes(img, order.map((i) => rs[i]), reader.ROLES.slice(0, order.length)) }
+          const labelled = (ts: typeof tubes) => {
+            const order = label(ts, pts)
+            return typeof order === 'string' ? order : { order, read: reader.readTubes(img, order.map((k) => ts[k].region), reader.ROLES.slice(0, order.length)) }
           }
-          const done = labelled(rings)
-          if (!done) return { error: 'taps did not give one ring per tube', found: found.length, removed, added }
+          const done = labelled(tubes)
+          if (typeof done === 'string') return { error: done, found: found.length, removed, added }
           const { order, read } = done
-          // Each sample's ring removed and added back by two taps on its point: the call a placed ring gives.
-          const readded = (j: number) => labelled(fix(fix(rings, pts[j]), pts[j]))?.read.tubes[j].call
+          // Each sample's tube as if the finder had missed it, ringed by a tap on its point: the call a placed ring gives.
+          const readded = (j: number) => {
+            const missed = reader.fixTap(tubes.filter((_, k) => k !== order[j]), ...pts[j], img.width / taps.PHONE_PX)
+            const again = typeof missed === 'string' ? missed : labelled(missed)
+            return typeof again === 'string' ? undefined : again.read.tubes[j].call
+          }
           let overlay: string | undefined
           if (draw) {
             const oc = new OffscreenCanvas(img.width, img.height)
@@ -95,8 +99,8 @@ try {
             o.putImageData(new ImageData(new Uint8ClampedArray(img.data), img.width, img.height), 0, 0)
             o.lineWidth = 3
             o.font = `bold ${Math.round(img.width / 40)}px sans-serif`
-            order.forEach((i, j) => {
-              const r = rings[i]
+            order.forEach((k, j) => {
+              const r = tubes[k].region
               o.strokeStyle = read.tubes[j].call === 'held' ? '#c00' : '#00f'
               o.strokeRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0)
               o.fillStyle = o.strokeStyle
@@ -115,8 +119,8 @@ try {
             held: read.tubes.filter((t, j) => reader.ROLES[j] === 'sample' && t.call === 'held').length,
             tubes: read.tubes.map((t, j) => ({
               label: reader.LABELS[j],
-              ring: order[j] + 1,
-              placed: rings[order[j]].r !== undefined,
+              ring: ringNo(tubes, order[j]),
+              placed: tubes[order[j]].region.r !== undefined,
               call: t.call,
               s: t.s,
               p: t.p,

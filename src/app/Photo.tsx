@@ -1,10 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import type { Region } from '../lib/find'
 import { loadImage } from '../lib/photo'
 import type { Img } from '../lib/synth'
 import type { Assay } from './assays/assay'
 import { encodePhoto } from './camera'
-import { findRings, LABELS, MIN_TUBES, REACH_PX, readTubes, removeRing, ringAt, ROLES, tapInOrder, tapRings } from './reader'
+import { findRings, fixTap, flip, LABELS, labelTap, MIN_TUBES, readTubes, ROLES, tapInOrder, tubesOf, type Miss, type Tube } from './reader'
 import { treatAtFor, type Run } from './run'
 import { Shot } from './Shot'
 import { getPhoto, saveRead, takePhoto } from './store'
@@ -17,6 +16,15 @@ export const ringsNote = (n: number) =>
     : n < MIN_TUBES
       ? 'Too few rings. Tap each tube that has no ring.'
       : 'Tap a tube to ring it. Tap a ring to remove it.'
+
+/** What the screen says after a tap that changed nothing: why, and what to do instead. */
+export const missNote = (miss: Miss) =>
+  ({
+    two: 'That spot is on two tubes. Tap where only one is.',
+    between: 'That tap was between two tubes. Tap the middle of one.',
+    far: 'That tap was on no ring. Tap the middle of a tube.',
+    off: 'That tube has no ring. Tap Back to ring it.',
+  })[miss]
 
 interface Props {
   run: Run
@@ -35,12 +43,14 @@ interface Props {
  */
 export function Photo({ run, assay, act, back, error }: Props) {
   const [shot, setShot] = useState<{ url: string; img: Img }>()
-  const [rings, setRings] = useState<Region[]>([])
+  const [tubes, setTubes] = useState<Tube[]>([])
   const [stage, setStage] = useState<'rings' | 'label'>('rings')
-  /** Ring indices in label order: order[0] is +, order[1] is −, then the samples from 1. */
+  /** Tube indices in label order: order[0] is +, order[1] is −, then the samples from 1. */
   const [order, setOrder] = useState<number[]>([])
   const [busy, setBusy] = useState(false)
   const [bad, setBad] = useState(false)
+  /** Why the last tap changed nothing, until the next tap or pick does something. */
+  const [miss, setMiss] = useState<Miss>()
   // Opened by Done on the last step: a double tap there mustn't also open the camera.
   const armed = useArmed()
 
@@ -54,7 +64,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
         const img = await loadImage(blob)
         if (!live) return
         setShot({ url: URL.createObjectURL(blob), img })
-        setRings(findRings(img))
+        setTubes(tubesOf(findRings(img)))
       })
       .catch(() => live && setBad(true))
     return () => {
@@ -78,19 +88,31 @@ export function Photo({ run, assay, act, back, error }: Props) {
     setBusy(false)
   }
 
-  /** A ring chosen by a tap or a key: removed while fixing rings, else labelled or unlabelled. */
-  const pick = (i: number) => (stage === 'rings' ? setRings(removeRing(rings, i)) : setOrder(tapInOrder(order, i)))
+  /** Tube k chosen by a key: its ring taken off while fixing rings, else labelled or unlabelled. */
+  const pick = (k: number) => {
+    setMiss(undefined)
+    if (stage === 'rings') setTubes(flip(tubes, k))
+    else setOrder(tapInOrder(order, k))
+  }
   // Stored in label order, so each tube's role and name is its position.
   const save = () => {
-    const tubes = order.map((i) => rings[i])
-    const roles = ROLES.slice(0, tubes.length)
+    const rings = order.map((k) => tubes[k].region)
+    const roles = ROLES.slice(0, rings.length)
     // Refused if the run was read or its photo changed in another tab meanwhile; the refresh shows what's stored.
-    void act(() => saveRead(run, tubes, roles, readTubes(shot!.img, tubes, roles), treatAtFor(assay, tubes.length - 2)))
+    void act(() => saveRead(run, rings, roles, readTubes(shot!.img, rings, roles), treatAtFor(assay, rings.length - 2)))
   }
+  /** A tap on the photo: one rule (reader.tubeAt) says which tube it means at both stages, or why none. */
   const tap = (x: number, y: number, px: number) => {
-    if (stage === 'rings') return setRings(tapRings(rings, x, y, shot!.img.width, px))
-    const i = ringAt(rings, x, y, REACH_PX * px)
-    if (i >= 0) pick(i)
+    const out = stage === 'rings' ? fixTap(tubes, x, y, px) : labelTap(tubes, order, x, y, px)
+    setMiss(typeof out === 'string' ? out : undefined)
+    if (typeof out === 'string') return
+    if (stage === 'rings') setTubes(out as Tube[])
+    else setOrder(out as number[])
+  }
+  const toRings = () => {
+    setOrder([])
+    setStage('rings')
+    setMiss(undefined)
   }
 
   const camera = (label: string, ghost?: boolean) => (
@@ -128,7 +150,9 @@ export function Photo({ run, assay, act, back, error }: Props) {
       </div>
     )
 
-  const n = rings.length
+  /** The tubes with a ring, in the order the screen shows them: the finder's, then any the grower added. */
+  const shown = tubes.flatMap((t, k) => (t.ring ? [k] : []))
+  const n = shown.length
   const kit = LABELS.length
   const readable = n >= MIN_TUBES && n <= kit
   // A full kit reads as it always has. A run of fewer tubes says how many samples it reads, on the button itself.
@@ -136,10 +160,10 @@ export function Photo({ run, assay, act, back, error }: Props) {
   const short = readable && n < kit
   const go = short ? `Read ${samples} sample${samples === 1 ? '' : 's'}` : 'Continue'
   const next = LABELS[order.length]
-  const labels = rings.map((region, i) => {
-    const label = stage === 'label' ? (LABELS[order.indexOf(i)] ?? '') : ''
+  const labels = shown.map((k, i) => {
+    const label = stage === 'label' ? (LABELS[order.indexOf(k)] ?? '') : ''
     return {
-      region,
+      region: tubes[k].region,
       label,
       tone: label ? ('picked' as const) : undefined,
       action:
@@ -164,17 +188,22 @@ export function Photo({ run, assay, act, back, error }: Props) {
           {status}
           {error}
         </div>
-        <Shot src={shot.url} rings={labels} onTap={tap} onRing={pick} hint={stage === 'rings' ? 'Adding a ring needs a tap on the photo.' : undefined} />
+        <Shot src={shot.url} rings={labels} onTap={tap} onRing={(i) => pick(shown[i])} hint={stage === 'rings' ? 'Adding a ring needs a tap on the photo.' : undefined} />
       </main>
       <footer className="actions">
         {stage === 'rings' ? (
           camera('Retake', true)
         ) : (
-          <button type="button" className="btn ghost" onClick={() => (setOrder([]), setStage('rings'))}>
+          <button type="button" className="btn ghost" onClick={toRings}>
             Back
           </button>
         )}
-        <button type="button" className="btn" disabled={stage === 'rings' ? !readable : order.length !== n} onClick={stage === 'rings' ? () => setStage('label') : save}>
+        <button
+          type="button"
+          className="btn"
+          disabled={stage === 'rings' ? !readable : order.length !== n}
+          onClick={stage === 'rings' ? () => (setMiss(undefined), setStage('label')) : save}
+        >
           {go}
         </button>
         {short && (
@@ -182,6 +211,10 @@ export function Photo({ run, assay, act, back, error }: Props) {
             A full kit has {kit - 2} samples. {stage === 'rings' ? 'Tap any tube that has no ring.' : 'Tap Back to ring a tube that has none.'}
           </p>
         )}
+        {/* Down here, not above the photo, so a message never moves the photo under the finger. */}
+        <p className="note under miss" role="status">
+          {miss && missNote(miss)}
+        </p>
       </footer>
     </div>
   )
