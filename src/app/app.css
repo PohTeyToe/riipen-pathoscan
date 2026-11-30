@@ -144,6 +144,19 @@ h1 {
 .timer.up {
   font-size: 3rem;
 }
+/* A short screen: an iPhone in Safari, whose bars leave 650 to 680 px of its height. Less space between things
+   and smaller timer digits keep a timer step's picture, timer and note in one screen with Done, where the
+   picture alone can't shrink enough. Taller phones keep the layout above. */
+@media (max-height: 700px) {
+  .body {
+    gap: 12px;
+    padding-block: 16px;
+  }
+  .timer {
+    margin-top: 0;
+    font-size: clamp(4rem, 22vw, 6rem);
+  }
+}
 
 /* Bottom actions: one primary, at the thumb */
 .actions {
