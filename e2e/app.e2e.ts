@@ -13,6 +13,20 @@ const secondsLeft = async (page: Page) => {
   return m * 60 + s
 }
 
+/**
+ * An image's width once it has loaded, or 0 once it has failed to. It waits on the image's own load or error,
+ * not a fixed time, so a busy machine only makes it slower, and a picture that can't load fails at once.
+ */
+const loadedWidth = (img: Locator) =>
+  img.evaluate(
+    (el: HTMLImageElement) =>
+      new Promise<number>((done) => {
+        if (el.complete) return done(el.naturalWidth)
+        el.addEventListener('load', () => done(el.naturalWidth), { once: true })
+        el.addEventListener('error', () => done(0), { once: true })
+      }),
+  )
+
 /** The paths the service worker has cached. */
 function precached(page: Page) {
   return page.evaluate(async () => {
@@ -248,8 +262,7 @@ test('a run goes from the guide to a photo, rings, labels tapped in order and a 
   await expect(page.getByRole('listitem').filter({ hasText: 'Synthetic' })).toContainText('Sclerotinia on canola')
   await page.getByRole('link', { name: /Synthetic/ }).click()
   await expect(page.getByRole('heading', { name: '2 of 8 positive', exact: true })).toBeVisible()
-  await expect(page.locator('.shot img')).toHaveJSProperty('complete', true)
-  expect(await page.locator('.shot img').evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1000)
+  expect(await loadedWidth(page.locator('.shot img'))).toBe(1000)
   await expect(rings).toHaveCount(10)
 
   // Export, still offline. With no file sharing it downloads: a BOM, a header and one row per tube.
@@ -310,7 +323,7 @@ async function toPhoto(page: Page, field: string) {
     await expect(page.getByText(`Step ${i} of ${steps}`)).toBeVisible()
     const picture = page.getByRole('main').getByRole('img')
     await expect(picture).toHaveAccessibleName(/\w+ \w+ \w+/)
-    await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBeGreaterThan(0)
+    expect(await loadedWidth(picture)).toBeGreaterThan(0)
     pictures.add(await picture.evaluate((img: HTMLImageElement) => img.src))
     expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeLessThanOrEqual(0)
     await arm(page)
