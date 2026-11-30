@@ -104,12 +104,14 @@ const family = (j: Job) =>
   ((j.lamp ? (j.lamp.kelvin ? 'lamp' : 'shade') : j.cast ? 'cast' : '') + (j.ev ? (j.lamp || j.cast ? ' + EV' : 'EV') : '') || (j.darken ? 'own EV' : 'even')) +
   (j.darken ? ', darkened' : '')
 
-// Plain transforms, no app config: only the reader's modules are loaded, from the root, and the photo's,
-// from this checkout.
+// Plain transforms, no app config: only the reader's modules are loaded, from the root, and the photo's and
+// the grower's taps, from this checkout.
 const server = await createServer({ root, configFile: false, logLevel: 'error', server: { port: 5133, strictPort: false, fs: { strict: false } } })
 await server.listen()
 const base = server.resolvedUrls!.local[0]
-const synthUrl = `/@fs/${resolve(here, 'src/lib/synth.ts').replaceAll('\\', '/')}`
+const fromHere = (path: string) => `/@fs/${resolve(here, path).replaceAll('\\', '/')}`
+const synthUrl = fromHere('src/lib/synth.ts')
+const growerUrl = fromHere('scripts/grower.ts')
 const browser = await chromium.launch()
 const results = new Map<string, Read>()
 const t0 = Date.now()
@@ -122,12 +124,13 @@ async function worker(queue: Job[]) {
   await page.goto(new URL('/__sweep.html', base).href)
   for (let job = queue.shift(); job; job = queue.shift()) {
     const read: Read = await page.evaluate(
-      async ({ job: { seed, layout, lamp, cast, ev, darken }, synthUrl }) => {
+      async ({ job: { seed, layout, lamp, cast, ev, darken }, synthUrl, growerUrl }) => {
         const load = (path: string) => import(/* @vite-ignore */ path)
         const reader: typeof import('../src/app/reader') = await load('/src/app/reader.ts')
         const { encodePhoto }: typeof import('../src/app/camera') = await load('/src/app/camera.ts')
         const { loadImage }: typeof import('../src/lib/photo') = await load('/src/lib/photo.ts')
         const synth: typeof import('../src/lib/synth') = await load(synthUrl)
+        const taps: typeof import('./grower') = await load(growerUrl)
 
         const run = synth.makeRun(seed)
         const own = run.ev
@@ -139,21 +142,13 @@ async function worker(queue: Job[]) {
         canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(photo.data), photo.width, photo.height), 0, 0)
         const img = await loadImage(await encodePhoto(await canvas.convertToBlob({ type: 'image/png' })))
 
-        // The grower's taps, as scripts/check-app-path.ts makes them.
-        const reach = (reader.REACH_PX * img.width) / 390
-        let rings = reader.findRings(img)
-        const hits = () => pts.map((p) => reader.ringAt(rings, ...p, reach))
-        for (;;) {
-          const hit = hits()
-          const bad = rings.findIndex((_, i) => hit.filter((x) => x === i).length !== 1)
-          if (bad < 0) break
-          const before = rings.length
-          rings = reader.tapRings(rings, rings[bad].cx, rings[bad].cy, img.width, img.width / 390)
-          if (rings.length !== before - 1) return { error: 'a tap did not remove a ring' }
-        }
-        for (const p of pts) if (reader.ringAt(rings, ...p, reach) < 0) rings = reader.tapRings(rings, ...p, img.width, img.width / 390)
-        const order = pts.reduce<number[]>((o, p) => reader.tapInOrder(o, reader.ringAt(rings, ...p, reach)), [])
-        if (rings.length !== pts.length || order.includes(-1)) return { error: 'taps did not give one ring per tube' }
+        // The grower's taps.
+        const { fixRings, label } = taps.grower(reader, img.width)
+        const fixed = fixRings(reader.findRings(img), pts)
+        if (!fixed.rings) return { error: fixed.error }
+        const { rings } = fixed
+        const order = label(rings, pts)
+        if (!order) return { error: 'taps did not give one ring per tube' }
         const r = reader.readTubes(img, order.map((i) => rings[i]), reader.ROLES)
         return {
           status: r.status,
@@ -168,7 +163,7 @@ async function worker(queue: Job[]) {
           ev: own,
         }
       },
-      { job, synthUrl },
+      { job, synthUrl, growerUrl },
     )
     results.set(key(job), read)
     if (results.size % 500 === 0 || results.size === 8) console.error(`${results.size} of ${jobs.length} read, ${Math.round((Date.now() - t0) / 1000)} s`)
