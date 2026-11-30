@@ -73,7 +73,7 @@ try {
             return flip ? [img.width - 1 - x, img.height - 1 - y] : [x, y]
           }
           const pts = names.map(pt)
-          const { fix, tapOff, fixRings, label } = taps.grower(reader, img.width)
+          const { fix, fixRings, label } = taps.grower(reader, img.width)
           const found = reader.findRings(img)
           const fixed = fixRings(found, pts)
           if (!fixed.rings) return { error: fixed.error, found: found.length, removed: fixed.removed, added: fixed.added }
@@ -86,8 +86,8 @@ try {
           const done = labelled(rings)
           if (!done) return { error: 'taps did not give one ring per tube', found: found.length, removed, added }
           const { order, read } = done
-          // Each sample's ring removed and added back by a tap on its point: the call a placed ring gives.
-          const readded = (j: number) => labelled(fix(tapOff(rings, order[j]), pts[j]))?.read.tubes[j].call
+          // Each sample's ring removed and added back by two taps on its point: the call a placed ring gives.
+          const readded = (j: number) => labelled(fix(fix(rings, pts[j]), pts[j]))?.read.tubes[j].call
           let overlay: string | undefined
           if (draw) {
             const oc = new OffscreenCanvas(img.width, img.height)

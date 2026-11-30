@@ -33,3 +33,24 @@ describe("the grower's taps", () => {
     expect(label(found, pts)).toBeNull()
   })
 })
+
+describe("the grower's labelling taps land where the finger does", () => {
+  it("labels at the tube's point, which can sit off the painted ring's middle", () => {
+    // Liquid 30 x 50 CSS px, painted round centres at 40, 80, 160, 240 and 320; the first two liquids' centres
+    // are at 50 and 70. The painted middles 40 and 80 are past labelling's halfway mark from those centres.
+    const ring = (x: number, cx: number): Region => ({ x0: (x - 15) * P, y0: 75 * P, x1: (x + 15) * P, y1: 125 * P, cx: cx * P, cy: 100 * P })
+    const rings = [ring(40, 50), ring(80, 70), ring(160, 160), ring(240, 240), ring(320, 320)]
+    const pts = [50, 70, 160, 240, 320].map((x) => at(x, 100))
+    const { fixRings, label } = grower(reader, W)
+    expect(fixRings(rings, pts)).toEqual({ rings, removed: 0, added: 0 })
+    expect(label(rings, pts)).toEqual([0, 1, 2, 3, 4])
+  })
+  it('misses with the app when the reach is too short for the taps', () => {
+    // Small rings, each tapped 5 CSS px from its centre: within the 22 px reach, past a 4 px one.
+    const rings = [40, 140, 240, 340].map((x) => tube(x, 100))
+    const pts = [40, 140, 240, 340].map((x) => at(x + 5, 100))
+    expect(grower(reader, W).label(rings, pts)).toEqual([0, 1, 2, 3])
+    const short = { ...reader, REACH_PX: 4 } as unknown as typeof reader
+    expect(grower(short, W).label(rings, pts)).toBeNull()
+  })
+})
