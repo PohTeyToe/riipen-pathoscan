@@ -86,8 +86,9 @@ export function tubeAt(tubes: Tube[], x: number, y: number, px: number, stage: '
   const on = d.flatMap((e, k) => (e === 0 ? [k] : []))
   if (on.length) return on.length > 1 ? 'two' : can(on[0]) ? on[0] : 'off'
   const [i, j] = tubes.flatMap((_, k) => (can(k) ? [k] : [])).sort((a, b) => d[a] - d[b])
-  if (i === undefined || d[i] > (stage === 'fix' ? RING_PX : REACH_PX) * px) return 'far'
-  if (d.some((e, k) => !can(k) && e <= d[i])) return 'off'
+  const reach = (stage === 'fix' ? RING_PX : REACH_PX) * px
+  if (d.some((e, k) => !can(k) && e <= reach && (i === undefined || e <= d[i]))) return 'off'
+  if (i === undefined || d[i] > reach) return 'far'
   return j !== undefined && d[j] - d[i] <= SLIP_PX * px ? 'between' : i
 }
 
