@@ -76,6 +76,8 @@ The fair comparison covers 664 sample wells whose assay has both controls on the
 
 Synthetic runs with seeds 0 to 299, plus 569 and 732, each as a row of ten and as two rows of five, go through the field app's own photo path in Chromium: the saved JPEG, the rings, the grower's taps, then the read. Each is read in even light at its own exposure, then changed: a 3000, 2400 or 10000 K lamp at the left, right or top, fading to daylight at the far side; a plain shade, 15% darker at one side; a 10000 or 2400 K light over the whole scene; the whole photo 1 stop darker, or 0.5, 1 or 1.5 stops brighter; and every lamp, shade and whole-scene light again 0.5 and 1 stop brighter. A lamp lights the scene before the camera clips, as a real one does. Last, the photo is darkened after the camera clipped it, as a phone's tone curve or an edit can: by 0.1 and 0.3 stop at the run's own exposure and at each brighter step, and by 0.1 stop under every lamp, shade and whole-scene light 0.5 and 1 stop brighter. That moves the clipped light from 255 down to about 247 or 233.
 
+The numbers in this section were measured on November 20, 2026, with the grower's taps of that day, and have not been rerun since. The taps changed on November 27 and 30 to follow the Photo screen's tap rule, which reads some photos the old taps left unread. So the sample totals and held shares in the rows with a brighter step, and the 82 unread photos below, are out of date until the sweep is run again.
+
 | | Samples | Wrong | Held | Turned wrong from held in even light |
 |---|---|---|---|---|
 | Even light | 4,832 | 80 | 42.5% | |
@@ -98,7 +100,7 @@ The other 4 are weak orange positives called negative, each held in even light n
 
 On the jobs both were run on, without whole-scene light or the half-stop mixed steps, the reader before this check turned 1,114 tubes wrong from held, 1,052 of them in darkened photos, and the release before that 1,742. This one turns 78, 16 of them darkened. Against the reader before, 58 tubes are newly wrong, and against the release 98, all positives whose colour never changed. Those readers held them for reasons that had nothing to do with their colour. No colour reader can get those tubes right.
 
-The price is in over-exposed photos. In even light, runs at their own exposure or darker hold 10.6% of samples (10.8% before this check). From just over 0 to +0.5 stops they hold 60.2% (68.6% before), and past +0.5 stops every sample, with a request to retake with less light. The release before both held about 9% at every exposure, and got 126 tubes wrong in even light where this reader gets 80. The 2° margin stays: at 1°, two weak positives turned wrong under a lamp. The 82 unread photos are ones where the taps did not give one ring per tube.
+The price is in over-exposed photos. In even light, runs at their own exposure or darker hold 10.6% of samples (10.8% before this check). From just over 0 to +0.5 stops they hold 60.2% (68.6% before), and past +0.5 stops every sample, with a request to retake with less light. The release before both held about 9% at every exposure, and got 126 tubes wrong in even light where this reader gets 80. The 2° margin stays: at 1°, two weak positives turned wrong under a lamp. The 82 unread photos are ones where that day's taps did not give one ring per tube.
 
 ## PathoScan's published photo: what the tool measures
 
