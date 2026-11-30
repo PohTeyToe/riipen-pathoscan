@@ -1,7 +1,8 @@
 // Runs real photos through the field app's own Photo-screen code, in Chromium: the camera file is re-encoded
 // to the saved JPEG, the saved JPEG is decoded and ringed, hand-placed points stand in for the grower's taps
-// (removing rings on no tube, adding rings on missed tubes, then every tube in label order), and the run is
-// read. Each sample is also read from a ring removed and added back by a tap, as a missed tube would be.
+// (scripts/grower.ts: tapping off rings on no tube, tapping each tube with no ring of its own, then tapping
+// every tube in label order), and the run is read. Each sample is also read from a ring removed and added back
+// by a tap, as a missed tube would be.
 // Each photo is also turned 180 degrees at full size, pixel for pixel with no re-encode, as if taken from
 // the other side, and run again with the same taps at the turned points. Per label the calls should match:
 // a borderline tube may go to held, but no tube may go from positive to negative or back.
@@ -9,14 +10,15 @@
 // The manifest is a list of photos:
 //   [{ "id": "kit17", "photo": "path/to/camera.jpg", "order": ["+", "-", "1", ..., "8"],
 //      "tubes": { "+": [x, y], "-": [x, y], "1": [x, y], ... } }]   // a point on each tube's liquid
-// `order` names the tubes in the order of the app's labels: +, −, then 1 to 8. Points are in the app's image
-// frame: the photo upright as the browser shows it, longest side 1400.
+// `order` names the tubes in the order of the app's labels: +, −, then samples 1 to 8, or fewer. Points are in
+// the app's image frame: the photo upright as the browser shows it, longest side 1400.
 // The JSON goes to standard output. Real photos are a lab's data: keep the manifest, overlays and output
 // outside this repo.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { chromium } from '@playwright/test'
 import { createServer } from 'vite'
+import { LABELS, MIN_TUBES } from '../src/app/reader'
 
 interface Entry {
   id: string
@@ -28,9 +30,8 @@ interface Entry {
 const [manifestPath, overlayDir] = process.argv.slice(2)
 if (!manifestPath) throw new Error('usage: check-app-path.ts <manifest.json> [overlay-dir] > <out.json>')
 const entries: Entry[] = JSON.parse(readFileSync(manifestPath, 'utf8'))
-
-/** A 390 CSS pixel wide phone, the width the reach of a tap is judged at. */
-const PHONE_PX = 390
+for (const e of entries)
+  if (e.order.length < MIN_TUBES || e.order.length > LABELS.length) throw new Error(`${e.id}: a run has ${MIN_TUBES} to ${LABELS.length} tubes, not ${e.order.length}`)
 
 const server = await createServer({ root: resolve(import.meta.dirname, '..'), logLevel: 'error', server: { port: 5132, strictPort: false } })
 await server.listen()
@@ -44,12 +45,13 @@ try {
   const photos = []
   for (const [k, e] of entries.entries()) {
     const out = await page.evaluate(
-      async ({ k, e, PHONE_PX, draw }) => {
+      async ({ k, e, draw }) => {
         // The app's own modules, as Vite serves them to the page.
         const load = (path: string) => import(/* @vite-ignore */ path)
         const reader: typeof import('../src/app/reader') = await load('/src/app/reader.ts')
         const { encodePhoto }: typeof import('../src/app/camera') = await load('/src/app/camera.ts')
         const { loadImage }: typeof import('../src/lib/photo') = await load('/src/lib/photo.ts')
+        const taps: typeof import('./grower') = await load('/scripts/grower.ts')
         const names = e.order
         const camera = await (await fetch(`/__check/photo/${k}`)).blob()
 
@@ -70,42 +72,24 @@ try {
             const [x, y] = e.tubes[n]
             return flip ? [img.width - 1 - x, img.height - 1 - y] : [x, y]
           }
-          const reach = (reader.REACH_PX * img.width) / PHONE_PX
-          let rings = reader.findRings(img)
-          const found = rings.length
-          const hits = () => names.map((n) => reader.ringAt(rings, ...pt(n), reach))
-          let removed = 0
-          let added = 0
-          // Remove every ring that isn't on exactly one tube, one tap each.
-          for (;;) {
-            const h = hits()
-            const bad = rings.findIndex((_, i) => h.filter((x) => x === i).length !== 1)
-            if (bad < 0) break
-            const before = rings.length
-            rings = reader.tapRings(rings, rings[bad].cx, rings[bad].cy, img.width, img.width / PHONE_PX)
-            if (rings.length !== before - 1) return { error: `a tap on ring ${bad + 1} didn't remove it` }
-            removed++
+          const pts = names.map(pt)
+          const { fix, fixRings, label } = taps.grower(reader, img.width)
+          const found = reader.findRings(img)
+          const fixed = fixRings(found, pts)
+          if (!fixed.rings) return { error: fixed.error, found: found.length, removed: fixed.removed, added: fixed.added }
+          const { rings, removed, added } = fixed
+          // Labelled and read as Continue reads them: the rings in label order, the roles from that order.
+          const labelled = (rs: typeof rings) => {
+            const order = label(rs, pts)
+            return order && { order, read: reader.readTubes(img, order.map((i) => rs[i]), reader.ROLES.slice(0, order.length)) }
           }
-          // Ring every tube the finder missed.
-          for (const n of names)
-            if (reader.ringAt(rings, ...pt(n), reach) < 0) {
-              rings = reader.tapRings(rings, ...pt(n), img.width, img.width / PHONE_PX)
-              added++
-            }
-          // Every tube tapped in label order, as the grower labels them; the read takes the rings in that order.
-          const label = (rs: typeof rings) => {
-            const order = names.reduce<number[]>((o, n) => reader.tapInOrder(o, reader.ringAt(rs, ...pt(n), reach)), [])
-            return rs.length === names.length && order.length === names.length && !order.includes(-1)
-              ? reader.readTubes(img, order.map((i) => rs[i]), reader.ROLES)
-              : null
-          }
-          const h = hits()
-          const read = label(rings)
-          if (!read) return { error: 'taps did not give one ring per tube', found, removed, added }
+          const done = labelled(rings)
+          if (!done) return { error: 'taps did not give one ring per tube', found: found.length, removed, added }
+          const { order, read } = done
           // Each sample's ring removed and added back by a tap on its point: the call a placed ring gives.
           const readded = (j: number) => {
-            const ring = rings[h[j]]
-            return label(reader.tapRings(reader.tapRings(rings, ring.cx, ring.cy, img.width, img.width / PHONE_PX), ...pt(names[j]), img.width, img.width / PHONE_PX))?.tubes[j].call
+            const ring = rings[order[j]]
+            return labelled(fix(fix(rings, [ring.cx, ring.cy]), pts[j]))?.read.tubes[j].call
           }
           let overlay: string | undefined
           if (draw) {
@@ -114,7 +98,7 @@ try {
             o.putImageData(new ImageData(new Uint8ClampedArray(img.data), img.width, img.height), 0, 0)
             o.lineWidth = 3
             o.font = `bold ${Math.round(img.width / 40)}px sans-serif`
-            h.forEach((i, j) => {
+            order.forEach((i, j) => {
               const r = rings[i]
               o.strokeStyle = read.tubes[j].call === 'held' ? '#c00' : '#00f'
               o.strokeRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0)
@@ -126,7 +110,7 @@ try {
           }
           return {
             size: [img.width, img.height],
-            found,
+            found: found.length,
             removed,
             added,
             status: read.status,
@@ -134,8 +118,8 @@ try {
             held: read.tubes.filter((t, j) => reader.ROLES[j] === 'sample' && t.call === 'held').length,
             tubes: read.tubes.map((t, j) => ({
               label: reader.LABELS[j],
-              ring: h[j] + 1,
-              placed: rings[h[j]].r !== undefined,
+              ring: order[j] + 1,
+              placed: rings[order[j]].r !== undefined,
               call: t.call,
               s: t.s,
               p: t.p,
@@ -147,7 +131,7 @@ try {
         }
         return { upright: await run(camera, false), turned: await run(turned, true) }
       },
-      { k, e, PHONE_PX, draw: Boolean(overlayDir) },
+      { k, e, draw: Boolean(overlayDir) },
     )
     for (const side of ['upright', 'turned'] as const) {
       const o = out[side] as { overlay?: string }
