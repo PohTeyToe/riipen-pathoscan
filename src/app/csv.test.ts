@@ -4,7 +4,7 @@ import { other } from './assays/other'
 import { sclerotinia } from './assays/sclerotinia'
 import { cell, csvName, runCsv } from './csv'
 import { ROLES } from './reader'
-import { asksRetake, newRun, READER_VERSION, tally, type Run, type Tap } from './run'
+import { asksRetake, newRun, outcomeLabel, READER_VERSION, tally, type Run, type Tap } from './run'
 
 const BOM = String.fromCharCode(0xfeff)
 const at = new Date(2026, 10, 19, 7, 5).getTime() // local time, so the expected date and time hold in any zone
@@ -149,7 +149,9 @@ describe('the run CSV', () => {
     expect(column(rows, 'Reader call').slice(2, 6)).toEqual(['Positive', 'Held', 'Held', 'Held'])
     expect(column(rows, 'Grower call').slice(2, 6)).toEqual(['', 'Positive', 'Negative', ''])
     expect(column(rows, 'Final call').slice(2, 6)).toEqual(['Positive', 'Positive', 'Negative', 'Held'])
-    expect(rows[0]).toMatchObject({ Positives: '2', Result: 'In progress', 'Treat at': '3' }) // tube 4 could still make it 3
+    expect(rows[0]).toMatchObject({ Positives: '2', Result: 'Call 1 held tube', 'Treat at': '3' }) // tube 4 could still make it 3
+    expect(table(readRun(samples, { 4: 'neg' }))[0]).toMatchObject({ Positives: '1', Result: 'Call 2 held tubes' })
+    expect(outcomeLabel(newRun(sclerotinia, { field: 'North 40', notes: '' }))).toBe('In progress') // no read yet
     expect(table(readRun(samples, { 3: 'pos', 4: 'neg', 5: 'pos' }))[0]).toMatchObject({ Positives: '3', Result: 'Treat' })
   })
 

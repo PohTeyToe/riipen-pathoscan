@@ -795,6 +795,13 @@ test('under a warm lamp at one end of the rack, the reader holds the tubes it ca
   // The build that read it, as Runs names it and the service worker serves it.
   const { build } = await (await page.request.get('/app-version.json')).json()
   expect(column('Build')).toEqual(Array(10).fill(build))
+  // Until the grower calls them, the file and the list say what the result screen asks for.
+  const held = calls.slice(2).filter((c) => c === 'Held').length
+  const waiting = `Call ${held} held ${held === 1 ? 'tube' : 'tubes'}`
+  expect(held).toBeGreaterThan(0)
+  expect(column('Result')).toEqual(Array(10).fill(waiting))
+  await page.getByRole('link', { name: 'Done' }).click()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Lamp' })).toContainText(waiting)
 })
 
 for (const [seed, acidic] of [

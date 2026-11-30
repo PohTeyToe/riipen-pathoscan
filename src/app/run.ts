@@ -121,19 +121,21 @@ export function upgrade(run: StoredRun): Run {
   return { ...run, schema: SCHEMA, take: 0, steps }
 }
 
-const OUTCOME_LABEL: Record<Exclude<Outcome, 'failed'> | 'open', string> = {
-  treat: 'Treat',
-  'dont-treat': "Don't treat",
-  'no-advice': 'No advice',
-  open: 'In progress',
-}
+const OUTCOME_LABEL: Record<Exclude<Outcome, 'failed'>, string> = { treat: 'Treat', 'dont-treat': "Don't treat", 'no-advice': 'No advice' }
 
 /**
  * What a run came to, in the words the result screen, the runs list and the CSV share. Controls that came out
  * unexpected make the run invalid. A read the reader wants a new photo for failed on the photo, not on the run.
+ * A read run with no outcome yet waits on the grower, as the result screen says ("Call the held tubes below."):
+ * it gives how many held tubes are still to call. Only a run with no read yet is in progress.
  */
-export const outcomeLabel = (run: Pick<Run, 'outcome' | 'read'>): string =>
-  run.outcome === 'failed' ? (run.read && asksRetake(run.read) ? 'Photo not read' : 'Invalid run') : OUTCOME_LABEL[run.outcome ?? 'open']
+export function outcomeLabel(run: Pick<Run, 'outcome' | 'read' | 'roles' | 'taps'>): string {
+  if (run.outcome === 'failed') return run.read && asksRetake(run.read) ? 'Photo not read' : 'Invalid run'
+  if (run.outcome) return OUTCOME_LABEL[run.outcome]
+  if (!run.read || !run.roles) return 'In progress'
+  const n = heldSamples(run.read, run.roles).filter((i) => !run.taps[i]).length
+  return `Call ${n} held ${n === 1 ? 'tube' : 'tubes'}`
+}
 
 /** Why the reader held tube i, unless a run flag already says so (a failed run holds every sample for its flag). */
 export function heldReason(read: RunRead, i: number): string | undefined {
