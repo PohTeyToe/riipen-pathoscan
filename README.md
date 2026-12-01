@@ -24,7 +24,7 @@ npm run build       # type-check, then the static site in dist/
 npm run preview     # serves dist/ on port 5102
 ```
 
-The service worker exists only in a build, so test offline behaviour with `npm run build` and `npm run preview`, or with `npm run e2e`. The end-to-end tests run twice: in Chromium set up as a Pixel 7 (412 by 839, touch), and in WebKit set up as an iPhone 14 in Safari (390 by 664, the part of the screen Safari's bars leave), some at other sizes. Each browser has its own build and port, and the tests run one at a time, since WebKit on Windows stalls beside Chromium. The two laptop tests run in Chromium only, and so does the test that reads one large photo in both engines, as it opens WebKit itself. The camera, share sheet, install offer and location are stand-ins there. A full run takes about 14 minutes.
+The service worker exists only in a build, so test offline behaviour with `npm run build` and `npm run preview`, or with `npm run e2e`. The end-to-end tests run twice: in Chromium set up as a Pixel 7 (412 by 839, touch), and in WebKit set up as an iPhone 14 in Safari (390 by 664, the part of the screen Safari's bars leave), some at other sizes. Each browser has its own build and port, and the tests run one at a time, since WebKit on Windows stalls beside Chromium. The two laptop tests run in Chromium only, and so does the test that reads one large photo in both engines, as it opens WebKit itself. The camera, share sheet, install offer and location are stand-ins there. A full run takes about 17 minutes.
 
 ## How a run goes through the app
 
