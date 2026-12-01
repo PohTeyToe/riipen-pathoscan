@@ -1323,7 +1323,42 @@ test("a stale Photo screen's Back can't reopen the guide of a run retaken in ano
   expect(await storedRun(page, id)).toMatchObject({ take: 2, steps: { cool: { done: false } } })
 })
 
-test("a finger on a tube whose ring was removed adds it back, though a neighbour's ring button covers it", async ({ page }) => {
+/** The photo's own size in pixels, from the drawing over it. */
+const photoSize = async (page: Page) => (await page.locator('.shot svg').getAttribute('viewBox'))!.split(' ').slice(2).map(Number) as Pt
+
+/** Each ring's ellipse as drawn, in photo pixels. */
+const ellipses = (page: Page) =>
+  page.locator('.shot ellipse').evaluateAll((all) => all.map((e) => ['cx', 'cy', 'rx', 'ry'].map((a) => Number(e.getAttribute(a)))))
+
+/**
+ * The box the finder found for each ring, in photo pixels: the ellipse drawn round it less its margin, a fifth of
+ * a label (reader.ringShape). Only for tubes big enough that the ring isn't held at its smallest size.
+ */
+async function foundBoxes(page: Page) {
+  const f = (await photoSize(page))[0] / 22
+  return (await ellipses(page)).map(([cx, cy, rx, ry]) => {
+    expect(Math.min(rx, ry)).toBeGreaterThan(0.4 * f)
+    return { x0: cx - rx + 0.2 * f, x1: cx + rx - 0.2 * f, y0: cy - ry + 0.2 * f, y1: cy + ry - 0.2 * f, cx, cy }
+  })
+}
+
+/** Photo pixels in one CSS pixel. */
+const cssPx = async (page: Page) => (await photoSize(page))[0] / (await page.locator('.shot svg').boundingBox())!.width
+
+/** A photo of two rows of five on a phone `width` CSS px wide, its ten rings found: the photo, the boxes, and photo px per CSS px. */
+async function twoRows(page: Page, width: number) {
+  await page.goto('/app.html')
+  await toPhoto(page, `Two rows ${width}`)
+  await page.setViewportSize({ width, height: 800 }) // after the guide, whose longest steps need more height
+  const photo = syntheticPhoto('2x5')
+  await page.locator('input[type=file]').setInputFiles(photo.file)
+  await expect(page.getByRole('heading', { name: '10 tubes', exact: true })).toBeVisible()
+  const size = await photoSize(page)
+  const k = size[0] / photo.size[0] // the saved photo may be smaller than the camera's
+  return { size, boxes: await foundBoxes(page), px: await cssPx(page), tubes: photo.tubes.map(([x, y]) => [x * k, y * k] as Pt) }
+}
+
+test("3: a ring taken off a tube in a close pair comes back on the same tube, though a neighbour's ring button covers it, and no other ring changes", async ({ page }) => {
   await page.goto('/app.html')
   await toPhoto(page, 'Close tubes')
   const photo = syntheticPhoto('small')
@@ -1331,6 +1366,7 @@ test("a finger on a tube whose ring was removed adds it back, though a neighbour
   const rings = page.locator('.shot ellipse')
   await expect(rings).not.toHaveCount(0)
   const n = await rings.count() // the finder misses some tubes this small; that's not what this tests
+  const all = await ellipses(page)
   // The point a finger hits on a ring, and whether a ring's button (an ellipse in its box) covers it.
   const centre = async (i: number) => {
     const b = (await rings.nth(i).boundingBox())!
@@ -1341,14 +1377,81 @@ test("a finger on a tube whose ring was removed adds it back, though a neighbour
       if (((x - b!.x - b!.width / 2) / (b!.width / 2)) ** 2 + ((y - b!.y - b!.height / 2) / (b!.height / 2)) ** 2 < 1) return true
     return false
   }
-  // Both points first: a ring added back goes last, so the rings' order changes.
-  for (const at of [await centre(3), await centre(6)]) {
+  for (const i of [3, 6]) {
+    const at = await centre(i)
     await page.mouse.click(...at)
     await expect(rings).toHaveCount(n - 1)
+    expect(await ellipses(page)).toEqual(all.filter((_, j) => j !== i))
     expect(await covered(at)).toBe(true) // a neighbour's button reaches over the tube
     await page.mouse.click(...at)
     await expect(rings).toHaveCount(n)
+    expect(await ellipses(page)).toEqual(all) // the same ring, in the same place in the order
   }
+})
+
+test("4: a tube's ring put back keeps its own box from the saved photo, so a tap near its top or bottom means it", async ({ page }) => {
+  const { size, boxes, px } = await twoRows(page, 360)
+  const all = await ellipses(page)
+  const b = boxes[0]
+  const count = (n: number) => expect(page.getByRole('heading', { name: n === 10 ? '10 tubes' : `${n} of 10 tubes`, exact: true })).toBeVisible()
+  await tapPhoto(page, size, [b.cx, b.cy])
+  await count(9)
+  await tapPhoto(page, size, [b.cx, b.y0 + 2 * px])
+  await count(10)
+  expect(await ellipses(page)).toEqual(all)
+  await tapPhoto(page, size, [b.cx, b.y1 - 2 * px])
+  await count(9)
+  expect(await ellipses(page)).toEqual(all.slice(1))
+})
+
+for (const width of [360, 430])
+  test(`7: on a ${width} px phone, a tap 2 px beside each tube of two rows labels that tube, and the run reads`, async ({ page }) => {
+    const { size, boxes, px, tubes } = await twoRows(page, width)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    for (const [i, [x, y]] of tubes.entries()) {
+      const b = boxes.find((b) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1)!
+      const my = (b.y0 + b.y1) / 2
+      const beside: Pt[] = [
+        [b.x0 - 2 * px, my],
+        [b.x1 + 2 * px, my],
+        [b.cx, b.y0 - 2 * px],
+      ]
+      await tapPhoto(page, size, beside[i % 3])
+      await expect(page.getByRole('heading', { name: `${i + 1} of 10 labelled`, exact: true })).toBeVisible()
+    }
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page.getByRole('heading', { name: '2 of 8 positive', exact: true })).toBeVisible()
+  })
+
+test('8: a tap that does nothing says why in a plain sentence read out to screen readers, never moves the photo, and goes once a tap or a key does something', async ({ page }) => {
+  const { size, boxes } = await twoRows(page, 360)
+  const note = page.getByRole('status')
+  const photo = page.locator('.shot svg')
+  const heading = (name: string) => expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+  await expect(note).toHaveText('')
+  // The first tube's ring off, then on to labelling with nine.
+  await tapPhoto(page, size, [boxes[0].cx, boxes[0].cy])
+  await heading('9 of 10 tubes')
+  await page.getByRole('button', { name: 'Read 7 samples' }).click()
+  await heading('0 of 9 labelled')
+  const where = await photo.boundingBox()
+  await tapPhoto(page, size, [boxes[0].cx, boxes[0].cy])
+  await expect(note).toHaveText('That tube has no ring. Tap Back to ring it.')
+  expect(await photo.boundingBox()).toEqual(where)
+  await heading('0 of 9 labelled')
+  // A tap that labels clears it.
+  await tapPhoto(page, size, [boxes[1].cx, boxes[1].cy])
+  await heading('1 of 9 labelled')
+  await expect(note).toHaveText('')
+  expect(await photo.boundingBox()).toEqual(where)
+  // A tap on bare paper, then a ring labelled from the keyboard, clears it too.
+  await tapPhoto(page, size, [4, 4])
+  await expect(note).toHaveText('That tap was on no ring. Tap the middle of a tube.')
+  expect(await photo.boundingBox()).toEqual(where)
+  await tabTo(page, page.getByRole('button', { name: /^Ring \d+: tap to label −$/ }).first())
+  await page.keyboard.press('Enter')
+  await heading('2 of 9 labelled')
+  await expect(note).toHaveText('')
 })
 
 // Runs last: it rebuilds its project's build under that project's running preview server.

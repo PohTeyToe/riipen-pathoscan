@@ -539,8 +539,8 @@ h1 {
   border: 0;
   border-radius: 50%;
   background: transparent;
-  /* Focusable for keys and assistive tech, but a finger's tap goes to the photo, which picks by nearest
-     centre: a button box reaching over a missed neighbour would otherwise swallow the tap that adds it. */
+  /* Focusable for keys and assistive tech, but a finger's tap goes to the photo, where reader.tubeAt says
+     which tube it means: a button box reaching over a neighbour would otherwise swallow a tap on it. */
   pointer-events: none;
 }
 .hits button:focus-visible {
