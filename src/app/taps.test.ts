@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Region } from '../lib/find'
-import { fixTap, labelTap, RING_STROKE_PX, ringShape, tubeAt } from './reader'
+import { fixTap, labelTap, RING_STROKE_PX, ringShape, tubeAt, ZOOM } from './reader'
 
 // Every tap over seeded layouts, judged by this file's own geometry, never the reader's: a tube is a ring on
 // show, its own pixels its found box or an added ring's disc, and its ring the ellipse the screen draws round
@@ -518,4 +518,62 @@ describe('who owns a tap, through taps that take rings off, add them, add them b
     if (process.env.OWNERSHIP_SEEDS) console.log(`ownership: ${RACKS} racks, ${taps} taps checked`)
     expect(failures.slice(0, 5)).toEqual([])
   }, 600_000)
+})
+
+describe('a tap zoomed in, at the same point of the photo', () => {
+  it('means the same tube at fit and zoomed in whenever both take it, adds the same ring wherever both add one, is on two tubes at both or neither, and adds a ring zoomed in wherever it adds one at fit', () => {
+    const failures: string[] = []
+    /** How often each pair of answers, at fit and zoomed in, came up: every kind the rule allows should. */
+    const seen = new Map<string, number>()
+    const kind = (a: number | string) => (typeof a === 'number' ? 'tube' : a)
+    for (let c = 0; c < 48 && failures.length < 5; c++)
+      for (const { S, px } of views(c)) {
+        const r = random(3000 + c)
+        const width = S * px
+        const found = (c % 2 ? rack(c).boxes : layout(c, S)).map((b) => asRegion(b, px))
+        const tubes = c % 3 ? fiddled(found, 4000 + c, width, px) : found
+        const zoomPx = px / ZOOM
+        const all = [...tubes, ...found]
+        const [x0, x1] = [Math.min(...all.map((q) => q.x0)) - 30 * px, Math.max(...all.map((q) => q.x1)) + 30 * px]
+        const [y0, y1] = [Math.min(...all.map((q) => q.y0)) - 30 * px, Math.max(...all.map((q) => q.y1)) + 30 * px]
+        for (let n = 0; n < 400; n++) {
+          // Anywhere round the tubes, or near a ring's line, where its width on the photo differs with the zoom.
+          let [x, y] = [x0 + r() * (x1 - x0), y0 + r() * (y1 - y0)]
+          if (n % 2) {
+            const e = ringShape(tubes[Math.floor(r() * tubes.length)], width)
+            const [t, d] = [r() * 2 * Math.PI, (r() * 8 - 3) * px]
+            ;[x, y] = [e.cx + (e.rx + d) * Math.cos(t), e.cy + (e.ry + d) * Math.sin(t)]
+          }
+          const [a, b] = [tubeAt(tubes, found, x, y, width, px), tubeAt(tubes, found, x, y, width, zoomPx)]
+          seen.set(`${kind(a)} ${kind(b)}`, (seen.get(`${kind(a)} ${kind(b)}`) ?? 0) + 1)
+          const at = `case ${c}, ${S} px, at (${(x / px).toFixed(2)}, ${(y / px).toFixed(2)}) CSS px`
+          if (typeof a === 'number' && typeof b === 'number' && a !== b) failures.push(`${at}: tube ${a} at fit, ${b} zoomed in`)
+          if ((a === 'two') !== (b === 'two')) failures.push(`${at}: ${a} at fit, ${b} zoomed in`)
+          if (a === 'far' && b !== 'far') failures.push(`${at}: a new ring at fit, ${b} zoomed in`)
+          // What fixing and labelling do, where both views take the tap: the same, an added ring the same size.
+          const [fa, fb] = [fixTap(tubes, found, x, y, width, px), fixTap(tubes, found, x, y, width, zoomPx)]
+          if (typeof fa !== 'string' && typeof fb !== 'string' && fa.length === fb.length && JSON.stringify(fa) !== JSON.stringify(fb)) failures.push(`${at}: fixing gives other rings zoomed in`)
+          const [la, lb] = [labelTap(tubes, found, [], x, y, width, px), labelTap(tubes, found, [], x, y, width, zoomPx)]
+          if (typeof la !== 'string' && typeof lb !== 'string' && la.join() !== lb.join()) failures.push(`${at}: labels ${la} at fit, ${lb} zoomed in`)
+          if (failures.length >= 5) break
+        }
+      }
+    expect(failures.slice(0, 5)).toEqual([])
+    // Not a test of nothing: taps both views take, and each way a tap at fit can be refused or add a ring zoomed in.
+    for (const pair of ['tube tube', 'two two', 'far far', 'between tube', 'tube far', 'tube between']) expect(seen.get(pair), pair).toBeGreaterThan(20)
+  }, 300_000)
+
+  it('adds a ring the same size on the photo whatever the zoom it was added at', () => {
+    // A row of tubes with one missed: a tap on it, at fit and at each zoom, adds the same disc.
+    const px = 1400 / 390
+    const found = [40, 60, 100, 140].map((x) => asRegion([x - 5, 80, x + 5, 120], px))
+    const tubes = found.filter((_, i) => i !== 1)
+    const added = [1, ZOOM, 3].map((z) => fixTap(tubes, found, 60 * px, 100 * px, 1400, px / z) as Tube[])
+    for (const after of added) expect(after.slice(0, -1)).toEqual(tubes)
+    expect(added[0].at(-1)!.r).toBeGreaterThan(0)
+    expect(added.map((after) => after.at(-1))).toEqual(added.map(() => added[0].at(-1)))
+    // And on bare paper, sized by the median ring and cut back clear of every other.
+    const paper = [1, ZOOM, 3].map((z) => (fixTap(tubes, found, 200 * px, 100 * px, 1400, px / z) as Tube[]).at(-1))
+    expect(paper).toEqual(paper.map(() => paper[0]))
+  })
 })

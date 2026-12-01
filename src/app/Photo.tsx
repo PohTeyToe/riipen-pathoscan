@@ -4,7 +4,7 @@ import { loadImage } from '../lib/photo'
 import type { Img } from '../lib/synth'
 import type { Assay } from './assays/assay'
 import { encodePhoto } from './camera'
-import { findRings, fixTap, LABELS, labelTap, MIN_TUBES, readTubes, ROLES, tapInOrder, type Miss } from './reader'
+import { findRings, fixTap, LABELS, labelTap, MIN_TUBES, readTubes, ROLES, tapInOrder, ZOOM, type Miss } from './reader'
 import { treatAtFor, type Run } from './run'
 import { Shot } from './Shot'
 import { getPhoto, saveRead, takePhoto } from './store'
@@ -18,18 +18,20 @@ export const ringsNote = (n: number) =>
       ? 'Too few rings. Tap each tube that has no ring.'
       : 'Tap a tube to ring it. Tap a ring to remove it.'
 
-/** What the screen says after a tap that changed nothing at a stage: why, and what to do instead. */
-export const missNote = (miss: Miss, stage: 'rings' | 'label') =>
-  ({
+/**
+ * What the screen says after a tap that changed nothing at a stage: why, and what to do instead. Where the spot
+ * a finger needs is small on screen, and the photo isn't zoomed in yet, it says to zoom in first.
+ */
+export const missNote = (miss: Miss, stage: 'rings' | 'label', zoomed: boolean) => {
+  const tap = zoomed ? 'Tap' : 'Zoom in and tap'
+  return {
     // Where two found tubes overlap no tap can pick either, and a ring wholly inside another found tube has no other spot: say the way out.
-    two:
-      stage === 'rings'
-        ? 'That spot is on two tubes. Tap where only one is, or retake with the tubes apart.'
-        : 'That spot is on two tubes. Tap where only one is, or go Back and retake.',
-    between: 'That tap was between two rings. Tap the middle of one.',
-    // Only while labelling: while fixing, a tap on no ring adds one.
+    two: stage === 'rings' ? `That spot is on two tubes. ${tap} where only one is, or retake with the tubes apart.` : `That spot is on two tubes. ${tap} where only one is, or go Back and retake.`,
+    between: `That tap was between two rings. ${tap} the middle of one.`,
+    // Only while labelling: while fixing, a tap on no ring adds one. Zoom makes no ring.
     far: 'That spot is on no ring. Tap the middle of a ring, or tap Back to add one there.',
-  })[miss]
+  }[miss]
+}
 
 interface Props {
   run: Run
@@ -45,7 +47,9 @@ interface Props {
  * Roles come only from that order, never from where a tube sits. Continue reads the run and saves it. Guide
  * gives each stored photo its own instance of this screen, so the rings on show are always the stored photo's.
  * A run may have fewer samples than a full kit: then the button says how many it will read, and a line under
- * it says a full kit has more, so a tube the finder missed isn't read as a short run unnoticed.
+ * it says a full kit has more, so a tube the finder missed isn't read as a short run unnoticed. Zoom in shows
+ * the photo larger in a box that scrolls on its own, so a finger covers less of it; the rule is the same, as
+ * each tap tells it the photo pixels per CSS pixel it was made at.
  */
 export function Photo({ run, assay, act, back, error }: Props) {
   const [shot, setShot] = useState<{ url: string; img: Img }>()
@@ -62,6 +66,13 @@ export function Photo({ run, assay, act, back, error }: Props) {
   const [bad, setBad] = useState(false)
   /** Why the last tap changed nothing, until the next tap or pick does something. */
   const [miss, setMiss] = useState<Miss>()
+  /**
+   * Whether the photo is zoomed in (reader.ZOOM). Only the Zoom button changes it: Undo, Continue and Back
+   * leave it as it is, and a retaken photo opens a new screen, at fit.
+   */
+  const [zoomed, setZoomed] = useState(false)
+  /** Where on the photo the last tap was: zooming in centres on it. */
+  const [lastTap, setLastTap] = useState<[number, number]>()
   // Opened by Done on the last step: a double tap there mustn't also open the camera.
   const armed = useArmed()
 
@@ -122,6 +133,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
   /** A tap on the photo: one rule (reader.tubeAt) says which tube it means at both stages, or why none. */
   const tap = (x: number, y: number, px: number) => {
     const w = shot!.img.width
+    setLastTap([x, y])
     const out = stage === 'rings' ? fixTap(tubes, found, x, y, w, px) : labelTap(tubes, found, order, x, y, w, px)
     setMiss(typeof out === 'string' ? out : undefined)
     if (typeof out === 'string') return
@@ -194,18 +206,31 @@ export function Photo({ run, assay, act, back, error }: Props) {
     }
   })
   return (
-    <div className="screen photo">
+    <div className={zoomed ? 'screen photo zoomed' : 'screen photo'}>
       <Bar field={run.field} step="Photo" />
       <main className="body">
         <div className="side">
           <h1>{stage === 'label' ? `${order.length} of ${n} labelled` : n === kit ? `${n} tubes` : `${n} of ${kit} tubes`}</h1>
-          <p className="note">
-            {stage === 'rings' ? ringsNote(n) : `Tap the tubes in order: +, −, then ${samples === 1 ? '1' : `1 to ${samples}`}.`}
-          </p>
+          <div className="tools">
+            <p className="note">
+              {stage === 'rings' ? ringsNote(n) : `Tap the tubes in order: +, −, then ${samples === 1 ? '1' : `1 to ${samples}`}.`}
+            </p>
+            <button type="button" className="zoom" aria-pressed={zoomed} onClick={() => setZoomed(!zoomed)}>
+              Zoom in
+            </button>
+          </div>
           {status}
           {error}
         </div>
-        <Shot src={shot.url} rings={labels} onTap={tap} onRing={pick} hint={stage === 'rings' ? 'Adding a ring needs a tap on the photo.' : undefined} />
+        <Shot
+          src={shot.url}
+          rings={labels}
+          onTap={tap}
+          onRing={pick}
+          hint={stage === 'rings' ? 'Adding a ring needs a tap on the photo.' : undefined}
+          zoom={zoomed ? ZOOM : 1}
+          at={lastTap}
+        />
       </main>
       <footer className="actions">
         {stage === 'rings' ? (
@@ -240,7 +265,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
         )}
         {/* Down here, not above the photo, so a message never moves the photo under the finger. */}
         <p className="note under miss" role="status">
-          {miss && missNote(miss, stage)}
+          {miss && missNote(miss, stage, zoomed)}
         </p>
       </footer>
     </div>

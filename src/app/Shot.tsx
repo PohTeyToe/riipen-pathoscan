@@ -19,12 +19,20 @@ interface Props {
   onRing?: (i: number) => void
   /** What a keyboard can't do here, for screen readers. */
   hint?: string
+  /**
+   * How many times its fit width the photo is shown at. Above 1 its box scrolls both ways, natively, so a scroll
+   * is never a tap, and Tab stops on the box so keys can scroll it.
+   */
+  zoom?: number
+  /** The point of the photo, in its pixels, that zooming in brings to the middle of the box: else the photo's middle. */
+  at?: [number, number]
 }
 
 /** The run's photo with a numbered ring on each tube. */
-export function Shot({ src, rings, onTap, onRing, hint }: Props) {
+export function Shot({ src, rings, onTap, onRing, hint, zoom = 1, at }: Props) {
   const [size, setSize] = useState<{ src: string; w: number; h: number }>()
   const hintId = useId()
+  const box = useRef<HTMLDivElement>(null)
   const group = useRef<HTMLDivElement>(null)
   const chosen = useRef<number | null>(null)
   // A ring removed from the keyboard takes focus with it: move it to the next ring, the one before if it
@@ -37,6 +45,14 @@ export function Shot({ src, rings, onTap, onRing, hint }: Props) {
     const buttons = g.querySelectorAll('button')
     ;(buttons[Math.min(i, buttons.length - 1)] ?? g).focus()
   }, [rings])
+  // Zoomed in, the point `at` to the middle of the box, as near as the photo's edges allow.
+  useLayoutEffect(() => {
+    const [el, frame] = [box.current, box.current?.querySelector('.frame')]
+    if (zoom === 1 || !el || !frame || !size) return
+    const [x, y] = at ?? [size.w / 2, size.h / 2]
+    const [b, f] = [el.getBoundingClientRect(), frame.getBoundingClientRect()]
+    el.scrollTo(el.scrollLeft + f.left - b.left + (x / size.w) * f.width - el.clientWidth / 2, el.scrollTop + f.top - b.top + (y / size.h) * f.height - el.clientHeight / 2)
+  }, [zoom]) // only when the zoom changes, never as the taps move `at`
   const tap = (e: MouseEvent<SVGSVGElement>) => {
     const box = e.currentTarget.getBoundingClientRect()
     const k = size!.w / box.width
@@ -46,7 +62,12 @@ export function Shot({ src, rings, onTap, onRing, hint }: Props) {
   const ellipse = (r: Region) => ringShape(r, size!.w)
   const pct = (v: number, of: number) => `${(100 * v) / of}%`
   return (
-    <div className="shot" style={font ? ({ '--ratio': size!.w / size!.h } as CSSProperties) : undefined}>
+    <div
+      ref={box}
+      className={zoom > 1 ? 'shot zoomed' : 'shot'}
+      style={font ? ({ '--ratio': size!.w / size!.h, '--zoom': zoom } as CSSProperties) : undefined}
+      {...(zoom > 1 && { tabIndex: 0, role: 'group', 'aria-label': 'Photo, zoomed in' })}
+    >
       <div className="frame">
         {src && <img src={src} alt="" onLoad={(e) => setSize({ src, w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />}
         {size && font && (
