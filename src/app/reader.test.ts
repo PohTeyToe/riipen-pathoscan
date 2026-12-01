@@ -166,6 +166,25 @@ describe('what a tap means, at both stages (the cases each review round found)',
   })
 })
 
+describe("what every tap near a spot means (tubeAt given a distance, the grower's finger)", () => {
+  const near = (tubes: Region[], x: number, y: number, h: number) => tubeAt(tubes, x * P, y * P, W, P, 'fix', h * P)
+  it('answers inside a tall oval only as far in as the oval surely reaches', () => {
+    // 1 px inside the oval's narrow side, 2.3 px off the box: 3 px out, past the line, a tap adds a ring.
+    const tubes = [tube(100, 50, 120, 150), tube(300, 50, 320, 150)]
+    const x = (ringShape(tubes[0], W).cx + ringShape(tubes[0], W).rx) / P - 1
+    expect(near(tubes, x, 100, 0)).toBe(0)
+    expect(near(tubes, x, 100, 0.4)).toBe(0)
+    expect(near(tubes, x, 100, 3)).toBeUndefined()
+  })
+  it('answers nothing for a spot between two tubes if a tap that near is on one of them', () => {
+    // 0.4 px from one tube and 0.8 px from the other: neither, but 0.5 px away is on the first.
+    const tubes = [tube(100, 50, 110, 150), tube(111.2, 50, 121.2, 150), tube(300, 50, 320, 150)]
+    expect(near(tubes, 110.4, 100, 0)).toBe('between')
+    expect(near(tubes, 110.4, 100, 0.3)).toBe('between')
+    expect(near(tubes, 110.4, 100, 0.5)).toBeUndefined()
+  })
+})
+
 describe('fixing rings by taps', () => {
   /** Tubes 18 x 40 CSS px in a row, 34 px apart: a row of ten on a 360 px phone. */
   const row = (xs: number[]) => xs.map((x) => tube(x - 9, 80, x + 9, 120))
