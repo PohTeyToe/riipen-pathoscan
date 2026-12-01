@@ -22,30 +22,30 @@ describe("the grower's taps", () => {
     const fixed = fixRings(found, pts)
     expect(fixed).toMatchObject({ removed: 0, added: 1 })
     if ('error' in fixed) return
-    expect(fixed.tubes.slice(0, 4)).toEqual(reader.tubesOf(found))
+    expect(fixed.tubes.slice(0, 4)).toEqual(found)
     expect(label(fixed.tubes, pts)).toEqual([0, 4, 1, 2, 3])
   })
   it('taps off a ring on no tube first', () => {
     const fixed = fixRings([...found, tube(140, 300)], pts)
     expect(fixed).toMatchObject({ removed: 1, added: 1 })
-    if (!('error' in fixed)) expect(label(fixed.tubes, pts)).toEqual([0, 5, 1, 2, 3])
+    if (!('error' in fixed)) expect(label(fixed.tubes, pts)).toEqual([0, 4, 1, 2, 3])
   })
   it('gives no order when a tube is left without a ring', () => {
-    expect(label(reader.tubesOf(found), pts)).toBe('tube 2 has no ring')
+    expect(label(found, pts)).toBe('tube 2 has no ring')
   })
   it("labels at the tube's point, which can sit off the drawn ring's middle", () => {
     // Liquid 30 x 50 CSS px round centres at 40, 80, 160, 240 and 320; the points on the first two are at 50 and 70.
     const rings = [40, 80, 160, 240, 320].map((x) => box(x - 15, 75, x + 15, 125))
     const pts = [50, 70, 160, 240, 320].map((x) => at(x, 100))
-    expect(fixRings(rings, pts)).toEqual({ tubes: reader.tubesOf(rings), removed: 0, added: 0 })
-    expect(label(reader.tubesOf(rings), pts)).toEqual([0, 1, 2, 3, 4])
+    expect(fixRings(rings, pts)).toEqual({ tubes: rings, removed: 0, added: 0 })
+    expect(label(rings, pts)).toEqual([0, 1, 2, 3, 4])
   })
   it("leaves a ring on the top of a tube's liquid, though a tap on the tube's point is past where it takes the ring off", () => {
     // The finder found only the top of the second tube's liquid: its point is 7 px below the box.
     const rings = [40, 140, 240].map((x) => box(x - 9, 80, x + 9, 110))
     const pts = [at(40, 95), at(140, 117), at(240, 95)]
-    expect(fixRings(rings, pts)).toEqual({ tubes: reader.tubesOf(rings), removed: 0, added: 0 })
-    expect(label(reader.tubesOf(rings), pts)).toEqual([0, 1, 2])
+    expect(fixRings(rings, pts)).toEqual({ tubes: rings, removed: 0, added: 0 })
+    expect(label(rings, pts)).toEqual([0, 1, 2])
   })
 })
 
@@ -60,7 +60,7 @@ describe("the grower's finger: every tap does the same within 2 CSS px of where 
     const found = [tube(40, 100), box(44, 97, 46, 102), tube(140, 100), tube(240, 100)]
     const fixed = grower(reader, W).fixRings(found, pts)
     expect(fixed).toMatchObject({ removed: 1, added: 0 })
-    if (!('error' in fixed)) expect(fixed.tubes.map((t) => t.ring)).toEqual([true, false, true, true])
+    if (!('error' in fixed)) expect(fixed.tubes).toEqual([found[0], found[2], found[3]])
   })
   it('12: fails a photo whose missed tube sits where a slip of the finger would take off its neighbour', () => {
     // The missed tube's point is 6 px from the ringed tube beside it: a tap there adds a ring, but 2 px nearer
@@ -72,7 +72,7 @@ describe("the grower's finger: every tap does the same within 2 CSS px of where 
   it('refuses an aim 2 px from a spot that means neither tube, and passes only aims a dense check of the finger passes', () => {
     // A tube 20 px wide and a fleck 1 px wide 4.65 px from it, and a tube far off. A tap at (101.46, 100.39) means
     // neither, and is 1.999 px from an aim on the tube.
-    const tubes = reader.tubesOf([box(80, 90, 100, 110), box(104.6504, 101.711, 105.6504, 102.711), box(300, 90, 320, 110)])
+    const tubes = [box(80, 90, 100, 110), box(104.6504, 101.711, 105.6504, 102.711), box(300, 90, 320, 110)]
     const { sure } = grower(reader, W)
     const means = (x: number, y: number, stage: 'fix' | 'label') => reader.tubeAt(tubes, x * P, y * P, W, P, stage)
     expect(means(101.46059, 100.38999, 'fix')).toBe('between')
@@ -86,7 +86,7 @@ describe("the grower's finger: every tap does the same within 2 CSS px of where 
       return true
     }
     // A fleck inside the tube 1 px from an aim, clear of the finger's rim: a tap on it is on two tubes.
-    const fleck = reader.tubesOf([box(80, 90, 100, 110), box(90.8, 99.8, 91.2, 100.2), box(300, 90, 320, 110)])
+    const fleck = [box(80, 90, 100, 110), box(90.8, 99.8, 91.2, 100.2), box(300, 90, 320, 110)]
     expect(reader.tubeAt(fleck, ...at(91, 100), W, P, 'fix')).toBe('two')
     expect(sure(fleck, at(90, 100), 'fix')).toBe(false)
     const passed: string[] = []
@@ -94,4 +94,15 @@ describe("the grower's finger: every tap does the same within 2 CSS px of where 
       for (let x = 92; x <= 112; x++) for (let y = 94; y <= 110; y++) if (sure(tubes, at(x, y), stage) && !dense(x, y, stage)) passed.push(`${stage} (${x}, ${y})`)
     expect(passed).toEqual([])
   }, 60_000)
+  it('refuses an aim 1.999 px from a fleck inside the tube, a spot no grid of samples is sure to land on', () => {
+    // Codex's case: the fleck's corner is 1.999 px from the aim, so a slip there lands on two tubes.
+    const tubes = [box(80, 90, 110, 110), box(91.996592, 100.098086, 92.996592, 101.098086), box(300, 90, 320, 110)]
+    const { sure } = grower(reader, W)
+    expect(reader.tubeAt(tubes, ...at(91.996692, 100.098186), W, P, 'fix')).toBe('two')
+    for (const stage of ['fix', 'label'] as const) {
+      expect(sure(tubes, at(90, 100), stage)).toBe(false)
+      // 2.01 px from the fleck, the finger never reaches it, and the aim is sure.
+      expect(sure(tubes, at(91.996592 - 2.01, 100.098086), stage)).toBe(true)
+    }
+  })
 })

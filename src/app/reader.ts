@@ -35,37 +35,23 @@ export function ringShape(r: Region, width: number) {
 }
 
 /**
- * A tube on the photo, and whether it has a ring. A tube the finder found with a box one tube wide stays for
- * the life of the photo (keep): a tap takes its ring off and puts it back on that box. Any other ring, a box
- * too wide to be one tube or a disc the grower added, is gone once its ring is taken off.
+ * The tubes on the photo are its rings, one each: the finder's boxes at first, then whatever the taps leave.
+ * A ring taken off is gone, its box forgotten, so where it was is bare photo like any other; Undo on the
+ * screen puts it back. Nothing about a box's size or shape decides what a tap does.
  */
-export interface Tube {
-  region: Region
-  ring: boolean
-  keep: boolean
-}
-
-/**
- * The tubes the finder found, each with its ring. A box at least twice as wide as the usual box is taken to
- * cover more than one tube: tubes stand side by side in a row, so a box over two of them is at least two
- * tubes wide, while one tube's box is as wide as its tube however full it is. The usual box is the median of
- * the widest boxes, as many as a kit's tubes, so specks the finder also found don't pull it down. With under
- * three boxes there is no usual box, and each box is one tube.
- */
-export function tubesOf(found: Region[]): Tube[] {
-  const usual = found.length < 3 ? Infinity : median(found.map((r) => r.x1 - r.x0).sort((a, b) => a - b).slice(-LABELS.length))
-  return found.map((region) => ({ region, ring: true, keep: region.x1 - region.x0 < 2 * usual }))
-}
 
 /**
  * How far a fingertip lands from where it aims, in CSS pixels. A tap off every tube means the nearest only if
- * every other is more than this farther, so two taps this far apart never mean two different tubes.
+ * every other is at least this much farther, so two taps closer than this never mean two different tubes.
  */
 export const SLIP_PX = 2
 
-/** How far (x, y) is from a tube's own pixels: its found box, or an added ring's disc. 0 on it. */
-export const offTube = (r: Region, x: number, y: number) =>
-  r.r === undefined ? Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.y0 - y, 0, y - r.y1)) : Math.max(0, Math.hypot(x - r.cx, y - r.cy) - r.r)
+/** How far (x, y) is outside a tube's own pixels, its found box or an added ring's disc; below 0, how far inside. */
+export function edge(r: Region, x: number, y: number) {
+  if (r.r !== undefined) return Math.hypot(x - r.cx, y - r.cy) - r.r
+  const [dx, dy] = [Math.max(r.x0 - x, x - r.x1), Math.max(r.y0 - y, y - r.y1)]
+  return dx > 0 || dy > 0 ? Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) : Math.max(dx, dy)
+}
 
 /** How far (x, y) is outside an ellipse with half axes a and b round the origin: 0 inside. */
 function outside(a: number, b: number, x: number, y: number) {
@@ -89,62 +75,69 @@ function outside(a: number, b: number, x: number, y: number) {
 export const REACH_PX = 8
 
 /**
- * Whether a tap at (x, y) is within tube region r's ring as the screen draws it (ringShape), its line
- * included, or within `reach` CSS px past it, on a photo `width` pixels wide shown at `px` photo pixels to a
- * CSS pixel.
+ * How far inside tube region r's ring a tap at (x, y) is, as the screen draws the ring (ringShape), its line
+ * included, plus `reach` CSS px past it, on a photo `width` pixels wide shown at `px` photo pixels to a CSS
+ * pixel; below 0, how far outside. Inside the ellipse it may say less than the true depth, never more.
  */
 export function inRing(r: Region, x: number, y: number, width: number, px: number, reach = 0) {
   const e = ringShape(r, width)
-  return outside(e.rx, e.ry, x - e.cx, y - e.cy) <= (RING_STROKE_PX / 2 + reach) * px
+  const [u, v] = [x - e.cx, y - e.cy]
+  const band = (RING_STROKE_PX / 2 + reach) * px
+  const out = outside(e.rx, e.ry, u, v)
+  // An ellipse holds a circle as wide as its narrow side, so a point at a fraction q of the way out from the middle is at least (1 − q) of that from its edge.
+  return out > 0 ? band - out : band + (1 - Math.hypot(u / e.rx, v / e.ry)) * Math.min(e.rx, e.ry)
 }
 
-/** Why a tap means no tube, or no ring: on two tubes, near two, near none, or on a tube whose ring was taken off. */
-export type Miss = 'two' | 'between' | 'far' | 'off'
+/** Why a tap means no tube: on two tubes, near two, or near none. */
+export type Miss = 'two' | 'between' | 'far'
 
 /**
  * The tube a tap at (x, y) means while fixing rings or labelling them, or why it means none. On one tube's own
- * pixels, that tube; on two, neither. Off them, a tap within a ring (inRing) means the nearest tube it could
- * act on, if that tube's ring holds the tap and every other it could act on is more than a slip (SLIP_PX)
- * farther; else nothing. While fixing it can act on any tube, and a tap within no ring adds one. While
- * labelling it can act only on a ringed tube, a ring reaches REACH_PX farther, and a tap on a tube with no
- * ring, or within where its ring would reach and nearer it than any ringed tube, labels nothing. So a tap on a
- * drawn ring means a tube it rings or nothing, never a new ring, and a tap means the same tube at both stages
- * wherever fixing gives it one.
+ * pixels, that tube; on two, neither. Off them, a tap within a ring (inRing) means the tube that is at least a
+ * slip (SLIP_PX) nearer than every other, if its ring holds the tap; else nothing. While labelling a ring
+ * reaches REACH_PX farther. So a tap on a drawn ring means its tube or nothing at both stages.
+ *
+ * Given `h`, the same for every tap within h of (x, y), or undefined if that can differ there: each test below
+ * is of a distance, which moves at most 1 photo pixel per pixel the tap moves (a difference of two, 2).
  */
-export function tubeAt(tubes: Tube[], x: number, y: number, width: number, px: number, stage: 'fix' | 'label'): number | Miss {
-  const can = (k: number) => stage === 'fix' || tubes[k].ring
-  const d = tubes.map((t) => offTube(t.region, x, y))
-  const on = d.flatMap((e, k) => (e === 0 ? [k] : []))
-  if (on.length) return on.length > 1 ? 'two' : can(on[0]) ? on[0] : 'off'
-  const ringed = tubes.map((t) => inRing(t.region, x, y, width, px, stage === 'fix' ? 0 : REACH_PX))
-  const [i, j] = tubes.flatMap((_, k) => (can(k) ? [k] : [])).sort((a, b) => d[a] - d[b])
-  if (d.some((e, k) => !can(k) && ringed[k] && (i === undefined || e <= d[i]))) return 'off'
-  if (!ringed.some((r, k) => r && can(k))) return 'far'
-  return ringed[i] && (j === undefined || d[j] - d[i] > SLIP_PX * px) ? i : 'between'
+export function tubeAt(tubes: Region[], x: number, y: number, width: number, px: number, stage: 'fix' | 'label'): number | Miss
+export function tubeAt(tubes: Region[], x: number, y: number, width: number, px: number, stage: 'fix' | 'label', h: number): number | Miss | undefined
+export function tubeAt(tubes: Region[], x: number, y: number, width: number, px: number, stage: 'fix' | 'label', h = 0): number | Miss | undefined {
+  /** Whether v is 0 or more: true, false, or undefined if within h of the tap it can be either. */
+  const is = (v: number, moves = 1) => (h === 0 ? v >= 0 : v > moves * h ? true : v < -moves * h ? false : undefined)
+  const all = (xs: (boolean | undefined)[]) => (xs.includes(false) ? false : xs.includes(undefined) ? undefined : true)
+  const d = tubes.map((r) => edge(r, x, y))
+  const on = d.map((e) => is(-e))
+  if (on.filter((o) => o).length > 1) return 'two'
+  const maybe = on.flatMap((o, k) => (o === false ? [] : [k]))
+  if (maybe.length > 1) return undefined
+  if (on.includes(true)) return maybe[0]
+  // Off every tube.
+  const ringed = tubes.map((r) => is(inRing(r, x, y, width, px, stage === 'fix' ? 0 : REACH_PX)))
+  const wins = tubes.map((_, i) => all([ringed[i], ...d.flatMap((e, j) => (j === i ? [] : [is(e - d[i] - SLIP_PX * px, 2)]))]))
+  const off = wins.includes(true) ? wins.indexOf(true) : ringed.every((r) => r === false) ? 'far' : wins.includes(undefined) || !ringed.includes(true) ? undefined : 'between'
+  // Near enough that some taps within h are on a tube: those mean it, so all do only if the rest do too.
+  return maybe.length && off !== maybe[0] ? undefined : off
 }
-
-/** Tube k's ring taken off or put back, by a tap or a key while fixing: a kept tube keeps its box, any other ring goes. */
-export const flip = (tubes: Tube[], k: number): Tube[] =>
-  tubes[k].keep ? tubes.map((t, j) => (j === k ? { ...t, ring: !t.ring } : t)) : tubes.filter((_, j) => j !== k)
 
 /**
  * A tap while fixing rings: the tubes after it, or why nothing changed. A tap on a tube or its ring (tubeAt)
- * takes the ring off or puts it back. A tap off every tube and ring adds a ring for a tube the finder missed:
- * a disc as wide as the median ring's narrow side, so it sits inside the liquid (sized by the long side, as
- * scripts/read-runs.ts does, it reads paper as glare), cut back so it never reaches another tube. So it reads
- * only its own tube, and a tap on it means only it.
+ * takes the ring off, and the tube is gone. A tap off every tube and ring adds a ring for a tube the finder
+ * missed: a disc as wide as the median ring's narrow side, so it sits inside the liquid (sized by the long
+ * side, as scripts/read-runs.ts does, it reads paper as glare), cut back so it never reaches another tube. So
+ * it reads only its own tube, and a tap on it means only it.
  */
-export function fixTap(tubes: Tube[], x: number, y: number, width: number, px: number): Tube[] | Miss {
+export function fixTap(tubes: Region[], x: number, y: number, width: number, px: number): Region[] | Miss {
   const k = tubeAt(tubes, x, y, width, px, 'fix')
-  if (typeof k === 'number') return flip(tubes, k)
+  if (typeof k === 'number') return tubes.filter((_, j) => j !== k)
   if (k !== 'far') return k
-  const size = median(tubes.filter((t) => t.ring).map(({ region: r }) => r.r ?? Math.min(r.x1 - r.x0, r.y1 - r.y0) / 2)) || 12
-  const room = Math.min(...tubes.map((t) => offTube(t.region, x, y)))
-  return [...tubes, { region: discRegion(x, y, Math.min(size, room)), ring: true, keep: false }]
+  const size = median(tubes.map((r) => r.r ?? Math.min(r.x1 - r.x0, r.y1 - r.y0) / 2)) || 12
+  const room = Math.min(...tubes.map((r) => edge(r, x, y)))
+  return [...tubes, discRegion(x, y, Math.min(size, room))]
 }
 
 /** A tap while labelling: the label order after it (tapInOrder on the tube tubeAt gives), or why nothing changed. */
-export function labelTap(tubes: Tube[], order: number[], x: number, y: number, width: number, px: number): number[] | Miss {
+export function labelTap(tubes: Region[], order: number[], x: number, y: number, width: number, px: number): number[] | Miss {
   const k = tubeAt(tubes, x, y, width, px, 'label')
   return typeof k === 'number' ? tapInOrder(order, k) : k
 }

@@ -1,9 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import type { Region } from '../lib/find'
 import { loadImage } from '../lib/photo'
 import type { Img } from '../lib/synth'
 import type { Assay } from './assays/assay'
 import { encodePhoto } from './camera'
-import { findRings, fixTap, flip, LABELS, labelTap, MIN_TUBES, readTubes, ROLES, tapInOrder, tubesOf, type Miss, type Tube } from './reader'
+import { findRings, fixTap, LABELS, labelTap, MIN_TUBES, readTubes, ROLES, tapInOrder, type Miss } from './reader'
 import { treatAtFor, type Run } from './run'
 import { Shot } from './Shot'
 import { getPhoto, saveRead, takePhoto } from './store'
@@ -23,7 +24,6 @@ export const missNote = (miss: Miss) =>
     two: 'That spot is on two tubes. Tap where only one is.',
     between: 'That tap was between two tubes. Tap the middle of one.',
     far: 'That tap was on no ring. Tap the middle of a tube.',
-    off: 'That tube has no ring. Tap Back to ring it.',
   })[miss]
 
 interface Props {
@@ -36,6 +36,7 @@ interface Props {
 
 /**
  * Take the photo, fix the rings, then label them by tapping the tubes in the order of the labels on the paper.
+ * While fixing, Undo takes back the last change exactly, the only way a ring taken off comes back as it was.
  * Roles come only from that order, never from where a tube sits. Continue reads the run and saves it. Guide
  * gives each stored photo its own instance of this screen, so the rings on show are always the stored photo's.
  * A run may have fewer samples than a full kit: then the button says how many it will read, and a line under
@@ -43,7 +44,10 @@ interface Props {
  */
 export function Photo({ run, assay, act, back, error }: Props) {
   const [shot, setShot] = useState<{ url: string; img: Img }>()
-  const [tubes, setTubes] = useState<Tube[]>([])
+  /** The tubes, one per ring on show (reader.tubeAt): the finder's boxes, then what the taps leave. */
+  const [tubes, setTubes] = useState<Region[]>([])
+  /** The tubes before each change while fixing, the last change last: Undo takes it back. */
+  const [undo, setUndo] = useState<Region[][]>([])
   const [stage, setStage] = useState<'rings' | 'label'>('rings')
   /** Tube indices in label order: order[0] is +, order[1] is −, then the samples from 1. */
   const [order, setOrder] = useState<number[]>([])
@@ -64,7 +68,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
         const img = await loadImage(blob)
         if (!live) return
         setShot({ url: URL.createObjectURL(blob), img })
-        setTubes(tubesOf(findRings(img)))
+        setTubes(findRings(img))
       })
       .catch(() => live && setBad(true))
     return () => {
@@ -88,15 +92,20 @@ export function Photo({ run, assay, act, back, error }: Props) {
     setBusy(false)
   }
 
+  /** A change of rings while fixing, kept so Undo can take it back. */
+  const change = (next: Region[]) => {
+    setUndo([...undo, tubes])
+    setTubes(next)
+  }
   /** Tube k chosen by a key: its ring taken off while fixing rings, else labelled or unlabelled. */
   const pick = (k: number) => {
     setMiss(undefined)
-    if (stage === 'rings') setTubes(flip(tubes, k))
+    if (stage === 'rings') change(tubes.filter((_, j) => j !== k))
     else setOrder(tapInOrder(order, k))
   }
   // Stored in label order, so each tube's role and name is its position.
   const save = () => {
-    const rings = order.map((k) => tubes[k].region)
+    const rings = order.map((k) => tubes[k])
     const roles = ROLES.slice(0, rings.length)
     // Refused if the run was read or its photo changed in another tab meanwhile; the refresh shows what's stored.
     void act(() => saveRead(run, rings, roles, readTubes(shot!.img, rings, roles), treatAtFor(assay, rings.length - 2)))
@@ -107,7 +116,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
     const out = stage === 'rings' ? fixTap(tubes, x, y, w, px) : labelTap(tubes, order, x, y, w, px)
     setMiss(typeof out === 'string' ? out : undefined)
     if (typeof out === 'string') return
-    if (stage === 'rings') setTubes(out as Tube[])
+    if (stage === 'rings') change(out as Region[])
     else setOrder(out as number[])
   }
   const toRings = () => {
@@ -151,9 +160,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
       </div>
     )
 
-  /** The tubes with a ring, in the order the screen shows them: the finder's, then any the grower added. */
-  const shown = tubes.flatMap((t, k) => (t.ring ? [k] : []))
-  const n = shown.length
+  const n = tubes.length
   const kit = LABELS.length
   const readable = n >= MIN_TUBES && n <= kit
   // A full kit reads as it always has. A run of fewer tubes says how many samples it reads, on the button itself.
@@ -161,10 +168,10 @@ export function Photo({ run, assay, act, back, error }: Props) {
   const short = readable && n < kit
   const go = short ? `Read ${samples} sample${samples === 1 ? '' : 's'}` : 'Continue'
   const next = LABELS[order.length]
-  const labels = shown.map((k, i) => {
-    const label = stage === 'label' ? (LABELS[order.indexOf(k)] ?? '') : ''
+  const labels = tubes.map((region, i) => {
+    const label = stage === 'label' ? (LABELS[order.indexOf(i)] ?? '') : ''
     return {
-      region: tubes[k].region,
+      region,
       label,
       tone: label ? ('picked' as const) : undefined,
       action:
@@ -189,11 +196,21 @@ export function Photo({ run, assay, act, back, error }: Props) {
           {status}
           {error}
         </div>
-        <Shot src={shot.url} rings={labels} onTap={tap} onRing={(i) => pick(shown[i])} hint={stage === 'rings' ? 'Adding a ring needs a tap on the photo.' : undefined} />
+        <Shot src={shot.url} rings={labels} onTap={tap} onRing={pick} hint={stage === 'rings' ? 'Adding a ring needs a tap on the photo.' : undefined} />
       </main>
       <footer className="actions">
         {stage === 'rings' ? (
-          camera('Retake', true)
+          <>
+            {camera('Retake', true)}
+            <button
+              type="button"
+              className="btn ghost"
+              disabled={!undo.length}
+              onClick={() => (setTubes(undo[undo.length - 1]), setUndo(undo.slice(0, -1)), setMiss(undefined))}
+            >
+              Undo
+            </button>
+          </>
         ) : (
           <button type="button" className="btn ghost" onClick={toRings}>
             Back

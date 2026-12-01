@@ -73,7 +73,7 @@ try {
             return flip ? [img.width - 1 - x, img.height - 1 - y] : [x, y]
           }
           const pts = names.map(pt)
-          const { fixRings, label, ringNo } = taps.grower(reader, img.width)
+          const { fixRings, label } = taps.grower(reader, img.width)
           const found = reader.findRings(img)
           const fixed = fixRings(found, pts)
           if ('error' in fixed) return { error: fixed.error, found: found.length, removed: fixed.removed, added: fixed.added }
@@ -81,7 +81,7 @@ try {
           // Labelled and read as Continue reads them: the rings in label order, the roles from that order.
           const labelled = (ts: typeof tubes) => {
             const order = label(ts, pts)
-            return typeof order === 'string' ? order : { order, read: reader.readTubes(img, order.map((k) => ts[k].region), reader.ROLES.slice(0, order.length)) }
+            return typeof order === 'string' ? order : { order, read: reader.readTubes(img, order.map((k) => ts[k]), reader.ROLES.slice(0, order.length)) }
           }
           const done = labelled(tubes)
           if (typeof done === 'string') return { error: done, found: found.length, removed, added }
@@ -100,7 +100,7 @@ try {
             o.lineWidth = 3
             o.font = `bold ${Math.round(img.width / 40)}px sans-serif`
             order.forEach((k, j) => {
-              const r = tubes[k].region
+              const r = tubes[k]
               o.strokeStyle = read.tubes[j].call === 'held' ? '#c00' : '#00f'
               o.strokeRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0)
               o.fillStyle = o.strokeStyle
@@ -119,8 +119,8 @@ try {
             held: read.tubes.filter((t, j) => reader.ROLES[j] === 'sample' && t.call === 'held').length,
             tubes: read.tubes.map((t, j) => ({
               label: reader.LABELS[j],
-              ring: ringNo(tubes, order[j]),
-              placed: tubes[order[j]].region.r !== undefined,
+              ring: order[j] + 1,
+              placed: tubes[order[j]].r !== undefined,
               call: t.call,
               s: t.s,
               p: t.p,

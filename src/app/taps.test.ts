@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { Region } from '../lib/find'
-import { fixTap, RING_STROKE_PX, ringShape, tubeAt, tubesOf, type Tube } from './reader'
+import { fixTap, RING_STROKE_PX, ringShape, tubeAt } from './reader'
 
 // Every tap over seeded layouts, at both stages, judged by this file's own geometry, never the reader's: a tube
-// is its found box, or an added ring's disc, and its ring is the ellipse the screen draws round it
-// (reader.ringShape) with its line. Layouts are drawn in CSS pixels and scaled to the photo.
+// is a ring on show, its own pixels its found box or an added ring's disc, and its ring the ellipse the screen
+// draws round it (reader.ringShape) with its line. Layouts are drawn in CSS pixels and scaled to the photo.
 
 /** The rule's promises of distance, in CSS pixels: a fingertip's slip, and how far past its ring a tap labels a tube. */
 const SLIP = 2
@@ -21,11 +21,12 @@ function random(seed: number) {
 }
 
 type Box = [number, number, number, number]
+type Tube = Region
 
 /** Is (x, y) on the tube? */
-const isOn = ({ region: r }: Tube, x: number, y: number) => (r.r === undefined ? r.x0 <= x && x <= r.x1 && r.y0 <= y && y <= r.y1 : (x - r.cx) ** 2 + (y - r.cy) ** 2 <= r.r ** 2)
+const isOn = (r: Tube, x: number, y: number) => (r.r === undefined ? r.x0 <= x && x <= r.x1 && r.y0 <= y && y <= r.y1 : (x - r.cx) ** 2 + (y - r.cy) ** 2 <= r.r ** 2)
 /** How far (x, y) is from the tube's edge, 0 on it. */
-function gap({ region: r }: Tube, x: number, y: number) {
+function gap(r: Tube, x: number, y: number) {
   if (r.r !== undefined) return Math.max(0, Math.sqrt((x - r.cx) ** 2 + (y - r.cy) ** 2) - r.r)
   const dx = x < r.x0 ? r.x0 - x : x > r.x1 ? x - r.x1 : 0
   const dy = y < r.y0 ? r.y0 - y : y > r.y1 ? y - r.y1 : 0
@@ -35,7 +36,7 @@ function gap({ region: r }: Tube, x: number, y: number) {
  * How far (x, y) is outside the ellipse of the tube's ring as drawn on a photo `width` px wide, in CSS px: 0
  * inside. Measured to 256 points round it, then to the nearest finer, by golden sections.
  */
-function pastRing({ region }: Tube, x: number, y: number, width: number, px: number) {
+function pastRing(region: Tube, x: number, y: number, width: number, px: number) {
   const e = ringShape(region, width)
   const [u, v] = [x - e.cx, y - e.cy]
   if ((u / e.rx) ** 2 + (v / e.ry) ** 2 <= 1) return 0
@@ -57,7 +58,7 @@ function pastRing({ region }: Tube, x: number, y: number, width: number, px: num
 /** Whether a tap `gap` CSS px outside a ring's ellipse is within its line, or `reach` past it: `in` or `out` by more than a hundredth of a px, else `edge`. */
 const within = (gap: number, reach = 0) => (gap < RING_STROKE_PX / 2 + reach - 0.01 ? 'in' : gap > RING_STROKE_PX / 2 + reach + 0.01 ? 'out' : 'edge')
 /** Where a tube's liquid is: its box's middle, or its disc's centre. */
-const middle = ({ region: r }: Tube): [number, number] => (r.r === undefined ? [(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2] : [r.cx, r.cy])
+const middle = (r: Tube): [number, number] => (r.r === undefined ? [(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2] : [r.cx, r.cy])
 
 /**
  * Found tubes for one seed on a screen `S` CSS px wide: one tube, two, a row, a tilted row, or two rows of five;
@@ -125,13 +126,9 @@ function broken(tubes: Tube[], x: number, y: number, width: number, px: number, 
   const out: string[] = []
   const on = tubes.flatMap((t, k) => (isOn(t, x, y) ? [k] : []))
   const d = tubes.map((t) => gap(t, x, y) / px)
-  // On two tubes: neither, at either stage. On one: that tube while fixing; while labelling it, if ringed.
+  // On two tubes: neither, at either stage. On one: that tube at both.
   if (on.length > 1 && (typeof fix === 'number' || typeof label === 'number')) out.push(`on tubes ${on}, fix ${fix}, label ${label}`)
-  if (on.length === 1) {
-    const [k] = on
-    if (fix !== k) out.push(`on tube ${k} alone, fix ${fix}`)
-    if (label !== (tubes[k].ring ? k : 'off')) out.push(`on tube ${k} alone, ${tubes[k].ring ? 'ringed' : 'not ringed'}, label ${label}`)
-  }
+  if (on.length === 1 && (fix !== on[0] || label !== on[0])) out.push(`on tube ${on[0]} alone, fix ${fix}, label ${label}`)
   if (!on.length) {
     // Off every tube: a tube only within its ring (while labelling, or LABEL_REACH past it), a new ring only
     // within none, and the same tube at both stages.
@@ -141,15 +138,14 @@ function broken(tubes: Tube[], x: number, y: number, width: number, px: number, 
     if (typeof label === 'number' && reach[label] === 'out') out.push(`label ${label} past its ring's reach`)
     if (fix === 'add' && ring.some((r) => r === 'in')) out.push(`adds a ring within ring ${ring.indexOf('in')}`)
     if (fix !== 'add' && ring.every((r) => r === 'out')) out.push(`fix ${fix} within no ring`)
-    if (label === 'far' && tubes.some((t, k) => t.ring && reach[k] === 'in')) out.push(`label far within a ring's reach`)
-    if (typeof fix === 'number' && label !== (tubes[fix].ring ? fix : 'off')) out.push(`fix ${fix} but label ${label}`)
-    // Within the ring of the tube clearly nearest, more than a slip nearer than any other: that tube. While
-    // labelling, within its reach, of the ringed tubes, with no unringed tube as near.
+    if (label === 'far' && reach.includes('in')) out.push(`label far within a ring's reach`)
+    if (typeof fix === 'number' && label !== fix) out.push(`fix ${fix} but label ${label}`)
+    // Within the ring of the tube clearly nearest, more than a slip nearer than any other: that tube, at both
+    // stages (while labelling, within its reach).
     const [a, b] = tubes.map((_, k) => k).sort((p, q) => d[p] - d[q])
-    if (ring[a] === 'in' && (b === undefined || d[b] - d[a] > SLIP + 0.01) && fix !== a) out.push(`fix ${fix}, not ${a} from ${d[a]} px`)
-    const [i, j] = tubes.flatMap((t, k) => (t.ring ? [k] : [])).sort((p, q) => d[p] - d[q])
-    if (i !== undefined && reach[i] === 'in' && (j === undefined || d[j] - d[i] > SLIP + 0.01) && tubes.every((t, k) => t.ring || d[k] > d[i] + 0.01) && label !== i)
-      out.push(`label ${label}, not ${i} from ${d[i]} px`)
+    const clear = b === undefined || d[b] - d[a] > SLIP + 0.01
+    if (clear && ring[a] === 'in' && fix !== a) out.push(`fix ${fix}, not ${a} from ${d[a]} px`)
+    if (clear && reach[a] === 'in' && label !== a) out.push(`label ${label}, not ${a} from ${d[a]} px`)
   }
   return out
 }
@@ -160,7 +156,7 @@ function broken(tubes: Tube[], x: number, y: number, width: number, px: number, 
  * each is on its own tube.
  */
 function sweep(name: string, tubes: Tube[], width: number, px: number, offset: number, failures: string[]) {
-  const all = tubes.map((t) => t.region)
+  const all = tubes
   const [x0, x1] = [Math.min(...all.map((r) => r.x0)) / px - 30 + offset, Math.max(...all.map((r) => r.x1)) / px + 30]
   const [y0, y1] = [Math.min(...all.map((r) => r.y0)) / px - 30 + offset, Math.max(...all.map((r) => r.y1)) / px + 30]
   const [nx, ny] = [Math.ceil(x1 - x0), Math.ceil(y1 - y0)]
@@ -200,8 +196,8 @@ function sweep(name: string, tubes: Tube[], width: number, px: number, offset: n
 /** Some tubes' rings taken off, and a ring or two added where a tap adds one. */
 function fiddled(tubes: Tube[], seed: number, width: number, px: number) {
   const r = random(seed)
-  let out = tubes.map((t) => (r() < 0.3 ? { ...t, ring: false } : t))
-  const all = tubes.map((t) => t.region)
+  let out = tubes.filter(() => r() >= 0.3)
+  const all = tubes
   for (let tries = 0, added = 0; tries < 40 && added < 2; tries++) {
     const x = Math.min(...all.map((q) => q.x0)) + r() * (Math.max(...all.map((q) => q.x1)) - Math.min(...all.map((q) => q.x0)))
     const y = Math.min(...all.map((q) => q.y0)) - 20 * px + r() * (Math.max(...all.map((q) => q.y1)) - Math.min(...all.map((q) => q.y0)) + 40 * px)
@@ -251,7 +247,7 @@ describe('a tap at either stage, over seeded layouts and odd ones, at 360 to 960
     const cases: [string, (S: number) => Box[]][] = [...odd.map(([n, b]): [string, (S: number) => Box[]] => [n, () => b]), ...Array.from({ length: 24 }, (_, i): [string, (S: number) => Box[]] => [`seed ${i}`, (S) => layout(i, S)])]
     for (const [c, [name, boxes]] of cases.entries())
       for (const [v, { S, px }] of someViews(c).entries()) {
-        const found = tubesOf(boxes(S).map((b) => asRegion(b, px)))
+        const found = boxes(S).map((b) => asRegion(b, px))
         sweep(`${name}, ${S} px, photo ${Math.round(S * px)}`, found, S * px, px, ((c + v) * 0.37) % 1, failures)
         if (c % 2) sweep(`${name}, ${S} px, photo ${Math.round(S * px)}, some rings off or added`, fiddled(found, 100 * c + v, S * px, px), S * px, px, ((c + v) * 0.61) % 1, failures)
         if (failures.length >= 5) break
@@ -262,7 +258,9 @@ describe('a tap at either stage, over seeded layouts and odd ones, at 360 to 960
 
 /**
  * A normal photo for one seed: ten tubes in a row or two rows of five, sometimes tilted, as wide as the screen
- * `S` allows, from half the spacing wide to touching; and the paper's flecks the finder may ring, clear of them.
+ * `S` allows; each tube its own width and height, from a third of the spacing wide to over half and from as
+ * tall as wide to eight times, the finder's box round each the box round its liquid turned by the tilt; and
+ * the paper's flecks the finder may ring, clear of them.
  */
 function normal(seed: number, S: number): { tubes: Box[]; flecks: Box[] } {
   const r = random(seed)
@@ -270,14 +268,21 @@ function normal(seed: number, S: number): { tubes: Box[]; flecks: Box[] } {
   const two = r() < 0.5
   const cols = two ? 5 : 10
   const pitch = (S - 40) / cols
-  const w = Math.max(15, pitch * between(0.5, 1))
-  const h = w * between(1, 2.5)
-  const tilt = r() < 0.3 ? between(-0.2, 0.2) : 0
-  const tubes = Array.from({ length: 10 }, (_, i): Box => {
-    const [c, row] = [i % cols, Math.floor(i / cols)]
-    const x = 20 + pitch * (c + 0.5)
-    const y = 80 + pitch * c * Math.sin(tilt) + row * (h + 20)
-    return [x - w / 2, y - h / 2, x + w / 2, y + h / 2]
+  const tilt = r() < 0.3 ? between(-0.25, 0.25) : 0
+  const [c, s] = [Math.abs(Math.cos(tilt)), Math.abs(Math.sin(tilt))]
+  const tall = r() < 0.5 ? Math.floor(r() * 10) : -1
+  const sizes = Array.from({ length: 10 }, (_, i) => {
+    const w = Math.max(10, pitch * between(0.33, 0.6))
+    return [w, w * (i === tall ? between(4, 8) : between(1, 3))]
+  })
+  const rowH = Math.max(...sizes.map(([w, l]) => w * s + l * c))
+  const tubes = sizes.map(([w, l], i): Box => {
+    const [col, row] = [i % cols, Math.floor(i / cols)]
+    const x = 20 + pitch * (col + 0.5)
+    const y = 80 + pitch * col * Math.sin(tilt) + row * (rowH + 20)
+    // The box round the liquid turned, kept clear of the next tube's.
+    const [hw, hh] = [Math.min(w * c + l * s, pitch * 0.9) / 2, (w * s + l * c) / 2]
+    return [x - hw, y - hh, x + hw, y + hh]
   })
   // Two flecks on the paper above the tubes, at least 10 px clear of them.
   const top = Math.min(...tubes.map((t) => t[1]))
@@ -290,7 +295,7 @@ function normal(seed: number, S: number): { tubes: Box[]; flecks: Box[] } {
 }
 
 describe('fixing rings on normal photos by finger-sized taps', () => {
-  it('takes off any ring and puts it back, adds a missed tube even touching a ringed one, rings apart two tubes found as one box, takes off every stray, and never rings a tube twice', () => {
+  it('takes off any ring, rings a missed tube even touching a ringed one, rings apart two tubes found as one box, takes off every stray, never rings a tube twice, and undoes any of it', () => {
     const failures: string[] = []
     for (let seed = 0; seed < 40 && failures.length < 5; seed++)
       for (const { S, px } of views(seed)) {
@@ -306,8 +311,9 @@ describe('fixing rings on normal photos by finger-sized taps', () => {
           ...(two < 0 ? [] : [both(truth[two], truth[two + 1])]),
           ...flecks,
         ].map((b) => asRegion(b, px))
-        let tubes = tubesOf(found)
-        const ownBoxes = tubes.flatMap((t) => (t.keep ? [t.region] : []))
+        let tubes = found
+        /** The tubes before each tap, for Undo. */
+        const undo: Tube[][] = []
         const name = `seed ${seed}, ${S} px, photo ${Math.round(S * px)}`
         const fail = (why: string) => failures.push(`${name}: ${why}`)
         /** The true tube, or fleck, a ring sits on: the one its liquid's middle is on. */
@@ -322,55 +328,48 @@ describe('fixing rings on normal photos by finger-sized taps', () => {
           const does = new Set(round.map(([dx, dy]) => String(fixed(tubes, x + dx * px, y + dy * px, S * px, px))))
           return does.size === 1 ? [...does][0] : `unsure (${[...does]})`
         }
-        /** Taps (x, y) expecting `want`; then checks that only the tube meant changed and no tube has two rings. */
+        /** Taps (x, y) expecting `want`; then checks that only the tube meant changed, nothing taken off came back, and no tube has two rings. */
         const tap = (x: number, y: number, want: string, what: string) => {
           const does = finger(x, y)
           if (does !== want) return fail(`${what}: a finger there does ${does}`), false
           const before = tubes
+          undo.push(tubes)
           tubes = fixTap(tubes, x, y, S * px, px) as Tube[]
           const k = want === 'add' ? -1 : Number(want)
-          const kept = before.filter((_, j) => j !== k)
-          if (!kept.every((t) => tubes.includes(t))) return fail(`${what}: another ring changed`), false
-          // A found tube one tube wide keeps its own box for the life of the photo.
-          if (!ownBoxes.every((f) => tubes.some((t) => t.region === f))) return fail(`${what}: a found tube lost its box`), false
-          const on = tubes.filter((t) => t.ring).map(sitsOn)
+          if (!before.every((t, j) => (j === k) !== tubes.includes(t))) return fail(`${what}: another ring changed`), false
+          if (tubes.length !== before.length + (k < 0 ? 1 : -1)) return fail(`${what}: ${tubes.length} rings after ${before.length}`), false
+          const on = tubes.map(sitsOn)
           if (on.some((i, j) => i >= 0 && on.indexOf(i) !== j)) return fail(`${what}: a tube has two rings`), false
           // An added ring reaches no other tube.
-          const added = tubes.filter((t) => t.region.r !== undefined)
-          if (added.some((a) => tubes.some((t) => t !== a && gap(t, a.region.cx, a.region.cy) < a.region.r! - 1e-6))) return fail(`${what}: an added ring reaches another tube`), false
+          const added = tubes.filter((t) => t.r !== undefined)
+          if (added.some((a) => tubes.some((t) => t !== a && gap(t, a.cx, a.cy) < a.r! - 1e-6))) return fail(`${what}: an added ring reaches another tube`), false
           return true
         }
-        // Random taps: off and back on, and adds of missed tubes.
+        // Random taps: rings off, missed tubes ringed, and Undo.
         for (let step = 0; step < 30; step++) {
-          const ringed = tubes.flatMap((t, k) => (t.ring ? [k] : []))
-          const off = tubes.flatMap((t, k) => (t.ring ? [] : [k]))
           // Tubes with no ring of their own and no box over them: a box over two is taken off first.
           const bare = truth.flatMap(([x0, y0, x1, y1], i) => (tubes.some((t) => sitsOn(t) === i || isOn(t, ((x0 + x1) / 2) * px, ((y0 + y1) / 2) * px)) ? [] : [i]))
-          const pick = <T,>(xs: T[]) => xs[Math.floor(r() * xs.length)]
           const roll = r()
           let ok = true
-          if (roll < 0.4 && ringed.length) {
-            const k = pick(ringed)
+          if (roll < 0.15 && undo.length) tubes = undo.pop()!
+          else if (roll < 0.55 && tubes.length) {
+            const k = Math.floor(r() * tubes.length)
             ok = tap(...middle(tubes[k]), String(k), `taking off ring ${k}`)
-          } else if (roll < 0.7 && off.length) {
-            const k = pick(off)
-            ok = tap(...middle(tubes[k]), String(k), `putting back ring ${k}`)
           } else if (bare.length) {
-            const [x0, y0, x1, y1] = truth[pick(bare)]
-            ok = tap((((x0 + x1) / 2) + (r() - 0.5) * 2) * px, (((y0 + y1) / 2) + (r() - 0.5) * 2) * px, 'add', `adding a ring at (${(x0 + x1) / 2}, ${(y0 + y1) / 2})`)
+            const [x0, y0, x1, y1] = truth[bare[Math.floor(r() * bare.length)]]
+            ok = tap(((x0 + x1) / 2 + (r() - 0.5) * 2) * px, ((y0 + y1) / 2 + (r() - 0.5) * 2) * px, 'add', `adding a ring at (${(x0 + x1) / 2}, ${(y0 + y1) / 2})`)
           }
           if (!ok) break
         }
         // Then to the end: every stray off, every tube ringed, once.
         for (let k = tubes.length - 1; k >= 0 && failures.length < 5; k--) {
           const i = sitsOn(tubes[k])
-          const stray = i < 0 || i >= truth.length
-          if (tubes[k].ring === stray) tap(...middle(tubes[k]), String(k), `${stray ? 'taking off' : 'putting back'} ring ${k}`)
+          if (i < 0 || i >= truth.length) tap(...middle(tubes[k]), String(k), `taking off stray ring ${k}`)
         }
         truth.forEach(([x0, y0, x1, y1], i) => {
-          if (!tubes.some((t) => t.ring && sitsOn(t) === i)) tap(((x0 + x1) / 2) * px, ((y0 + y1) / 2) * px, 'add', `ringing tube ${i}`)
+          if (failures.length < 5 && !tubes.some((t) => sitsOn(t) === i)) tap(((x0 + x1) / 2) * px, ((y0 + y1) / 2) * px, 'add', `ringing tube ${i}`)
         })
-        const on = tubes.filter((t) => t.ring).map(sitsOn)
+        const on = tubes.map(sitsOn)
         if (failures.length < 5 && [...on].sort((a, b) => a - b).join() !== truth.map((_, i) => i).join()) fail(`ends with rings on ${on}`)
       }
     expect(failures.slice(0, 5)).toEqual([])
