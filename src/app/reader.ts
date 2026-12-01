@@ -112,10 +112,10 @@ export function tubeAt(tubes: Region[], x: number, y: number, width: number, px:
   const maybe = on.flatMap((o, k) => (o === false ? [] : [k]))
   if (maybe.length > 1) return undefined
   if (on.includes(true)) return maybe[0]
-  // Off every tube.
+  // Off every tube: the tube that wins, else near no ring (far) or near more than one (between).
   const ringed = tubes.map((r) => is(inRing(r, x, y, width, px, stage === 'fix' ? 0 : REACH_PX)))
   const wins = tubes.map((_, i) => all([ringed[i], ...d.flatMap((e, j) => (j === i ? [] : [is(e - d[i] - SLIP_PX * px, 2)]))]))
-  const off = wins.includes(true) ? wins.indexOf(true) : ringed.every((r) => r === false) ? 'far' : wins.includes(undefined) || !ringed.includes(true) ? undefined : 'between'
+  const off = wins.includes(true) ? wins.indexOf(true) : ringed.every((r) => r === false) ? 'far' : ringed.includes(true) && !wins.includes(undefined) ? 'between' : undefined
   // Near enough that some taps within h are on a tube: those mean it, so all do only if the rest do too.
   return maybe.length && off !== maybe[0] ? undefined : off
 }
