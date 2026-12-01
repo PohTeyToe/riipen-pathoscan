@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useState, type ReactNode } from 'react'
 import { assays } from './assays'
 import type { Step } from './assays/assay'
 import { Photo } from './Photo'
@@ -97,12 +97,17 @@ interface StepProps {
 function StepView({ step, startedAt, time, onStart, onDone, back, error }: StepProps) {
   const now = useNow(time, step.timerMin !== undefined && startedAt !== undefined)
   const left = step.timerMin === undefined ? 0 : startedAt === undefined ? step.timerMin * 60_000 : remainingMs(startedAt, step.timerMin, now)
+  const [body, setBody] = useState<HTMLElement | null>(null)
+  const scrolls = useOverflows(body)
+  const title = useId()
 
+  // A step taller than the screen scrolls above the actions. Keys scroll it only once it has focus, so then Tab
+  // stops on it, named by the step's title.
   return (
     <>
-      <main className="body">
+      <main className="body" ref={setBody} tabIndex={scrolls ? 0 : undefined} aria-labelledby={title}>
         {step.image && <img className="picture" src={step.image.src} alt={step.image.alt} />}
-        <h1>{step.title}</h1>
+        <h1 id={title}>{step.title}</h1>
         <p className="lead">{step.body}</p>
         {step.timerMin !== undefined && (
           <>
@@ -128,6 +133,20 @@ function StepView({ step, startedAt, time, onStart, onDone, back, error }: StepP
       </footer>
     </>
   )
+}
+
+/** Whether `el`'s content is taller than it, kept up to date as it or anything in it changes size. */
+function useOverflows(el: HTMLElement | null) {
+  const [overflows, setOverflows] = useState(false)
+  useLayoutEffect(() => {
+    if (!el) return
+    const check = () => setOverflows(el.scrollHeight > el.clientHeight)
+    const sizes = new ResizeObserver(check)
+    sizes.observe(el)
+    for (const child of el.children) sizes.observe(child)
+    return () => sizes.disconnect()
+  }) // after every render, which can change what is inside
+  return overflows
 }
 
 /** The session clock's time, refreshed every second while `ticking`. */
