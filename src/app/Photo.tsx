@@ -40,7 +40,8 @@ interface Props {
   run: Run
   assay: Assay
   act: (write: () => Promise<unknown>) => Promise<void>
-  back: ReactNode
+  /** The Back button, given what to do the moment it is tapped. */
+  back: (leaving: () => void) => ReactNode
   error: ReactNode
 }
 
@@ -66,7 +67,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
   /** Tube indices in label order: order[0] is +, order[1] is −, then the samples from 1. */
   const [order, setOrder] = useState<number[]>([])
   const [busy, setBusy] = useState(false)
-  /** How much of the photo has been read, from 0 to 1, while one is read. */
+  /** How much of the camera's photo has been read, from 0 to 1, while one is read. */
   const [done, setDone] = useState(0)
   const [bad, setBad] = useState(false)
   /** Why the last tap changed nothing, until the next tap or pick does something. */
@@ -91,17 +92,28 @@ export function Photo({ run, assay, act, back, error }: Props) {
     heading.current?.focus({ preventScroll: true })
   }, [stage])
 
-  /** Aborted once the screen is left, by Back or Runs: a photo still being read is then read no further, nor saved or shown. */
-  const left = useRef<AbortSignal>(undefined)
+  /**
+   * The camera's photo being read, if one is. Back stops it on the tap, and Runs or the phone's back gesture as the
+   * page's address changes, before the screen goes: it is then read no further and not saved.
+   */
+  const importing = useRef<AbortController>(undefined)
+  useEffect(() => {
+    const leave = () => importing.current?.abort()
+    addEventListener('hashchange', leave)
+    return () => {
+      removeEventListener('hashchange', leave)
+      leave()
+    }
+  }, [])
   // Always from the saved file, so a reload or a reread sees the same pixels.
   useEffect(() => {
     const leave = new AbortController()
-    const signal = (left.current = leave.signal)
+    const signal = leave.signal
     if (run.photoKey)
       getPhoto(run.photoKey)
         .then(async (blob) => {
           if (!blob) throw new Error('No saved photo')
-          const img = await loadImage(blob, { signal, progress: setDone })
+          const img = await loadImage(blob, { signal })
           if (signal.aborted) return
           setShot({ url: URL.createObjectURL(blob), img })
           const rings = findRings(img)
@@ -117,7 +129,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
 
   // The store refuses a photo if another tab has taken one or read the run meanwhile; the refresh then shows that.
   const take = async (file: File) => {
-    const signal = left.current!
+    const { signal } = (importing.current = new AbortController())
     setBusy(true)
     setBad(false)
     setDone(0)
@@ -125,7 +137,8 @@ export function Photo({ run, assay, act, back, error }: Props) {
       const jpeg = await encodePhoto(file, { signal, progress: setDone })
       if (!signal.aborted) await act(() => takePhoto(run, jpeg))
     } catch {
-      setBad(true)
+      // Stopped by Back: no message. If Back then can't save the step, this screen stays, ready for a photo.
+      if (!signal.aborted) setBad(true)
     }
     setBusy(false)
   }
@@ -164,13 +177,13 @@ export function Photo({ run, assay, act, back, error }: Props) {
     setMiss(undefined)
   }
 
-  // A photo is being read: the camera's, or once it is saved the saved file, before its rings show.
+  // A photo is being read: the camera's, counted, or once it is saved the saved file, small and quick, not counted.
   const reading = busy || (!!run.photoKey && !shot && !bad)
   const camera = (label: string, ghost?: boolean) => (
     <label className={ghost ? 'btn ghost camera' : 'btn camera'} data-arming={armed ? undefined : ''}>
       {reading ? (
         <>
-          Reading… <span aria-hidden="true">{Math.floor(done * 100)}%</span>
+          Reading… {busy && <span aria-hidden="true">{Math.floor(done * 100)}%</span>}
         </>
       ) : (
         label
@@ -201,7 +214,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
           {error}
         </main>
         <footer className="actions">
-          {back}
+          {back(() => importing.current?.abort())}
           {camera('Take photo')}
         </footer>
       </div>

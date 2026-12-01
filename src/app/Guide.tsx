@@ -55,11 +55,13 @@ export function Guide({ id }: { id: string }) {
   }
   const i = currentStep(run, assay)
   const prev = assay.steps[(i === -1 ? assay.steps.length : i) - 1]
-  const back = prev && (
-    <Action ghost onClick={() => act(() => setStepDone(run, prev.id, false))}>
-      Back
-    </Action>
-  )
+  // `leaving` runs first, on the tap itself: the Photo screen stops reading a photo there, before the step is saved.
+  const back = (leaving?: () => void) =>
+    prev && (
+      <Action ghost onClick={() => (leaving?.(), act(() => setStepDone(run, prev.id, false)))}>
+        Back
+      </Action>
+    )
   const error = failed && <p className="alert">Couldn't save. Try again.</p>
 
   if (run.read) return <Result run={run} assay={assay} act={act} error={error} />
@@ -76,7 +78,7 @@ export function Guide({ id }: { id: string }) {
         time={time}
         onStart={() => act(() => startTimer(run, step.id, time.now()))}
         onDone={() => act(() => setStepDone(run, step.id, true))}
-        back={back}
+        back={back()}
         error={error}
       />
     </div>

@@ -17,8 +17,30 @@ const TURN_MS = 40
 const STUCK_MS = 30_000
 
 /** `p`, or a failure if it hasn't settled in STUCK_MS: a browser can leave a decode or an encode unfinished for good. */
-export const unlessStuck = <T>(p: Promise<T>) =>
-  Promise.race([p, new Promise<never>((_, fail) => setTimeout(() => fail(new Error('The browser never finished')), STUCK_MS))])
+export function unlessStuck<T>(p: Promise<T>) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const stuck = new Promise<never>((_, fail) => (timer = setTimeout(() => fail(new Error('The browser never finished')), STUCK_MS)))
+  return Promise.race([p, stuck]).finally(() => clearTimeout(timer))
+}
+
+/**
+ * The page's turn: its next frame drawn, or 100 ms gone if it draws none (a hidden page draws none, and then the
+ * photo goes on being read as often as the browser runs a hidden page's timers), or `signal` aborted; then any
+ * tap waiting, such as Back.
+ */
+function turn(signal?: AbortSignal) {
+  return new Promise((next) => {
+    const go = () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(late)
+      signal?.removeEventListener('abort', go)
+      setTimeout(next)
+    }
+    const frame = requestAnimationFrame(go)
+    const late = setTimeout(go, 100)
+    signal?.addEventListener('abort', go)
+  })
+}
 
 export interface Reading {
   /** Once aborted, the photo is read no further and loadImage throws. */
@@ -72,13 +94,11 @@ export async function loadImage(src: string | Blob, { signal, progress }: Readin
     }
     const steps = shrinking(width, height, Math.max(1, Math.round(width * k)), Math.max(1, Math.round(height * k)))
     let s = steps.next()
-    for (let turn = performance.now(); !s.done; s = steps.next(read(s.value))) {
-      // The page's turn: its next frame drawn, then any tap waiting, such as Back. While the page is hidden it
-      // draws no frames, and the photo waits until it is seen again.
-      if (performance.now() - turn > TURN_MS) {
+    for (let since = performance.now(); !s.done; s = steps.next(read(s.value))) {
+      if (performance.now() - since > TURN_MS) {
         progress?.(s.value / height)
-        await new Promise((next) => requestAnimationFrame(() => setTimeout(next)))
-        turn = performance.now()
+        await turn(signal)
+        since = performance.now()
       }
       signal?.throwIfAborted()
     }

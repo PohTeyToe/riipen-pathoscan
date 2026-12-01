@@ -2303,6 +2303,82 @@ test("a photo that can't be read or shown says so, and a new one is read: a deco
   await expect(message).toHaveCount(0)
 })
 
+test("Back stops a photo being read on the tap, though the guide takes a while to come back, and if the step can't be saved the screen still takes a photo", async ({ page }) => {
+  await page.goto('/app.html')
+  await toPhoto(page, 'Back on the tap')
+  const id = runId(page)
+  // The next photo's decode waits until the test lets it go.
+  const holdDecode = () =>
+    page.evaluate(() => {
+      const proto = HTMLImageElement.prototype
+      const own = proto.decode
+      const w = window as unknown as { decoding: boolean; letDecode: () => void }
+      w.decoding = false
+      proto.decode = function (this: HTMLImageElement) {
+        proto.decode = own
+        w.decoding = true
+        return new Promise<void>((done, fail) => (w.letDecode = () => own.call(this).then(done, fail)))
+      }
+    })
+  const letDecode = () => page.evaluate(() => (window as unknown as { letDecode: () => void }).letDecode())
+  const decoding = () => expect.poll(() => page.evaluate(() => (window as unknown as { decoding: boolean }).decoding)).toBe(true)
+
+  // Back's step is saved at once, but reading the run back to show the guide waits: the photo's decode finishes
+  // meanwhile, and the photo must still not be read on, nor saved.
+  await holdDecode()
+  await page.locator('input[type=file]').setInputFiles(syntheticPhoto().file)
+  await decoding()
+  await page.evaluate(() => {
+    const own = IDBObjectStore.prototype.get
+    const w = window as unknown as { letGet?: () => void }
+    IDBObjectStore.prototype.get = function (this: IDBObjectStore, key: IDBValidKey) {
+      const req = own.call(this, key)
+      if (this.name !== 'runs' || this.transaction.mode !== 'readonly') return req
+      IDBObjectStore.prototype.get = own
+      // The read itself is done; idb-keyval hears of it only when the test lets it.
+      const held = { result: undefined, error: null } as unknown as IDBRequest & { onsuccess?: () => void; onerror?: () => void }
+      req.onsuccess = () => (w.letGet = () => (Object.assign(held, { result: req.result }), held.onsuccess?.()))
+      req.onerror = () => (Object.assign(held, { error: req.error }), held.onerror?.())
+      return held
+    }
+  })
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect.poll(() => page.evaluate(() => typeof (window as unknown as { letGet?: () => void }).letGet)).toBe('function')
+  await letDecode()
+  await page.waitForTimeout(1000) // the photo would be read, encoded and saved by now
+  await page.evaluate(() => (window as unknown as { letGet: () => void }).letGet())
+  await expect(page.getByText(`Step ${steps} of ${steps}`)).toBeVisible()
+  expect(await page.evaluate(async () => (await indexedDB.databases()).map((db) => db.name))).not.toContain('pathoscan-photos')
+  expect(await storedRun(page, id)).not.toHaveProperty('photoKey')
+
+  // Back again on the photo step, but now the step can't be saved: the reading stops, the screen stays with the
+  // save's message and no other, and the next photo is read.
+  await arm(page)
+  await page.getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByRole('heading', { name: 'Take photo', exact: true })).toBeVisible()
+  await arm(page)
+  await holdDecode()
+  await page.locator('input[type=file]').setInputFiles(syntheticPhoto().file)
+  await decoding()
+  await page.evaluate(() => {
+    const own = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<typeof own>) {
+      if (this.name !== 'runs') return own.apply(this, args)
+      IDBObjectStore.prototype.put = own
+      throw new DOMException('No room', 'QuotaExceededError')
+    }
+  })
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect(page.getByText("Couldn't save. Try again.")).toBeVisible()
+  await letDecode()
+  await expect(page.locator('.camera')).toHaveText('Take photo')
+  await expect(page.locator('input[type=file]')).toBeEnabled()
+  await expect(page.getByText("Couldn't read that photo. Take it again.")).toHaveCount(0)
+  await page.locator('input[type=file]').setInputFiles(syntheticPhoto().file)
+  await expect(page.getByRole('heading', { name: '10 tubes', exact: true })).toBeVisible()
+  await expect(page.locator('.shot svg')).toBeVisible()
+})
+
 // Runs last: it rebuilds its project's build under that project's running preview server.
 test('a new version waits until the grower taps Reload, then takes over in every open tab', async ({ page, context }, { project }) => {
   // The build alone can take most of a minute on a busy machine: three times the usual limit.
