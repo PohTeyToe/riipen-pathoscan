@@ -1675,6 +1675,82 @@ test('8: a tap that does nothing says why in a plain sentence read out to screen
   await expect(note).toHaveText('')
 })
 
+test('after Continue and after Back, by a tap or a key, the heading has focus with the new count, the page stays still, and Tab goes on to the rings', async ({ page }) => {
+  await page.goto('/app.html')
+  await toPhoto(page, 'Focus')
+  await page.setViewportSize({ width: 390, height: 560 })
+  await page.locator('input[type=file]').setInputFiles(syntheticPhoto('2x5').file)
+  await count(page, 10)
+  const heading = page.locator('main h1')
+  for (const how of ['tap', 'key']) {
+    const press = async (name: string) => {
+      const button = page.getByRole('button', { name, exact: true })
+      if (how === 'key') return tabTo(page, button).then(() => page.keyboard.press('Enter'))
+      // Scrolled to the end of the page, as a thumb leaves it after the last tube: moving focus doesn't scroll.
+      const y = await page.evaluate(() => (scrollTo(0, document.documentElement.scrollHeight), scrollY))
+      expect(y).toBeGreaterThan(0)
+      await button.click()
+      await expect(heading).toBeFocused()
+      expect(await page.evaluate(() => scrollY), `${name}: the page scrolled`).toBe(y)
+    }
+    await press('Continue')
+    await expect(heading).toHaveText('0 of 10 labelled')
+    await expect(heading).toBeFocused()
+    await tabTo(page, page.getByRole('button', { name: 'Ring 1: tap to label +' }))
+    await press('Back')
+    await expect(heading).toHaveText('10 tubes')
+    await expect(heading).toBeFocused()
+    await tabTo(page, page.getByRole('button', { name: 'Ring 1, tap to remove' }))
+  }
+})
+
+test('a press held still on a ring is a slow tap that takes the ring off, at fit and zoomed in, and opens no menu, callout or selection over the photo', async ({ page }) => {
+  await page.goto('/app.html')
+  await toPhoto(page, 'Long press')
+  await page.setViewportSize({ width: 390, height: 664 })
+  const photo = syntheticPhoto()
+  await page.locator('input[type=file]').setInputFiles(photo.file)
+  await count(page, 10)
+  // Each menu the browser asks to open, and whether the page kept it shut.
+  await page.evaluate(() => {
+    const menus: boolean[] = ((window as unknown as { menus: boolean[] }).menus = [])
+    addEventListener('contextmenu', (e) => menus.push(e.defaultPrevented))
+  })
+  const menus = () => page.evaluate(() => (window as unknown as { menus: boolean[] }).menus)
+  const svg = page.locator('.shot svg')
+  // No callout where the browser has one (Safari on an iPhone), and no selection of the ring labels.
+  expect(await svg.evaluate((el) => [CSS.supports('-webkit-touch-callout', 'none') ? getComputedStyle(el).getPropertyValue('-webkit-touch-callout') : 'none', getComputedStyle(el).userSelect || getComputedStyle(el).webkitUserSelect])).toEqual(['none', 'none'])
+  const size = await photoSize(page)
+  const k = size[0] / photo.size[0]
+  for (const [n, zoomed] of [
+    [9, false],
+    [8, true],
+  ] as const) {
+    if (zoomed) await zoomButton(page).click()
+    const tube = photo.tubes[n === 9 ? 0 : 1]
+    const svgBox = (await svg.boundingBox())!
+    const [x, y] = [Math.round(svgBox.x + (tube[0] * k * svgBox.width) / size[0]), Math.round(svgBox.y + (tube[1] * k * svgBox.width) / size[0])]
+    // The menu a phone asks for on a held press: this Chromium, without a phone's own long press, doesn't ask.
+    const menu = () => svg.dispatchEvent('contextmenu', { clientX: x, clientY: y, bubbles: true, cancelable: true })
+    if (browserName(page) === 'chromium') {
+      // A finger held a second on the ring and let go where it went down, as the phone's touch input sends it.
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+      await page.waitForTimeout(500)
+      await menu()
+      await page.waitForTimeout(500)
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    } else {
+      // WebKit here can't hold a finger: the menu, then the tap the press ends in.
+      await menu()
+      await page.mouse.click(x, y)
+    }
+    await count(page, n)
+    expect(await page.evaluate(() => getSelection()?.toString() ?? '')).toBe('')
+  }
+  expect(await menus()).toEqual([true, true])
+})
+
 /** The Zoom in button, and the photo's box while zoomed in. */
 const zoomButton = (page: Page) => page.getByRole('button', { name: 'Zoom in' })
 const zoomedBox = (page: Page) => page.getByRole('group', { name: 'Photo, zoomed in' })
@@ -1800,9 +1876,7 @@ test('scrolling the zoomed photo, by touch, the wheel or keys, rings, unrings an
   for (const stage of ['rings', 'label']) {
     if (stage === 'label') {
       await page.getByRole('button', { name: 'Continue' }).click()
-      // WebKit here, zoomed in or not, can lose its place in the Tab order when the button it was on turns
-      // disabled: a tap on the heading gives it one.
-      await page.getByRole('heading', { name: '0 of 10 labelled', exact: true }).click()
+      await expect(page.getByRole('heading', { name: '0 of 10 labelled', exact: true })).toBeFocused()
     }
     const before = await screenNow(page)
     // Finger drags each way, from a ring and from the bare photo, in Chromium as the phone's own touch input sends
@@ -1867,17 +1941,26 @@ test('scrolling the zoomed photo, by touch, the wheel or keys, rings, unrings an
   expect(r.x >= b.x - 1 && r.x + r.width <= b.x + b.width + 1 && r.y >= b.y - 1 && r.y + r.height <= b.y + b.height + 1).toBe(true)
 })
 
-test('at every phone size the Photo screen keeps its heading, Zoom in and actions on screen at fit and zoomed in, and zoomed in the photo scrolls in the space between them', async ({ page }) => {
+for (const versionBar of [false, true])
+  test(`at every phone size${versionBar ? ', under the new version bar,' : ''} the Photo screen keeps its heading, Zoom in and actions on screen at fit and zoomed in, and zoomed in the photo scrolls in the space between them`, async ({ page }) => {
   test.setTimeout(180_000)
   await page.goto('/app.html')
-  await toPhoto(page, 'Photo sizes')
+  if (versionBar) {
+    // A run a newer version saved: from then on the page offers Reload in the bar.
+    await expect(page.getByText('No runs yet.')).toBeVisible()
+    const newer = { schema: 99, id: 'newer', field: 'Newer', createdAt: Date.now() }
+    await storeRaw(page, newer)
+    await page.reload()
+    await expect(page.getByText('New version ready.')).toBeVisible()
+  }
+  await toPhoto(page, 'Photo sizes', { fits: !versionBar }) // under the bar, a guide step on an iPhone scrolls
   const photo = syntheticPhoto('2x5')
   await page.locator('input[type=file]').setInputFiles(photo.file)
   await count(page, 10)
   // Labelling, with a tap refused, so the status line under the buttons takes its room too.
   await page.getByRole('button', { name: 'Continue' }).click()
   await tapPhoto(page, await photoSize(page), [4, 4])
-  await expect(page.getByRole('status')).not.toHaveText('')
+  await expect(page.locator('.miss')).not.toHaveText('')
   let textNow = 100
   for (const zoomed of [false, true]) {
     if (zoomed) await zoomButton(page).click()
@@ -1904,6 +1987,7 @@ test('at every phone size the Photo screen keeps its heading, Zoom in and action
           first,
           end,
           scrolls: [shot.scrollWidth - shot.clientWidth, shot.scrollHeight - shot.clientHeight],
+          update: document.querySelector('.update')?.getBoundingClientRect().toJSON() as DOMRect,
         }
       })
       const [w, h] = got.screen
@@ -1912,7 +1996,10 @@ test('at every phone size the Photo screen keeps its heading, Zoom in and action
       expect(got.buttons.every((b) => b.left >= 0 && b.right <= w + 0.5 && b.bottom <= h + 0.5), `${at}: a button is off the screen`).toBe(true)
       expect(main.top, `${at}: the main button is under the line of actions`).toBeGreaterThanOrEqual(actions.top)
       expect(actions.bottom, `${at}: the actions don't reach the bottom of the screen`).toBeCloseTo(h, 0)
-      expect(heading.top >= bar.bottom && tools.bottom <= actions.top && zoom.right <= w && zoom.height >= 48, `${at}: the heading or Zoom in is off the screen`).toBe(true)
+      // On a short screen under the bar, the page at fit, or the screen's middle zoomed in, scrolls far enough to bring Zoom in above the actions.
+      const under = tools.bottom - actions.top
+      expect(heading.top >= bar.bottom && under <= Math.max(0, zoomed ? got.body : got.page[1] - h) && zoom.right <= w && zoom.height >= 48, `${at}: the heading or Zoom in is off the screen`).toBe(true)
+      if (versionBar) expect(got.update.top === 0 && got.update.bottom <= bar.top, `${at}: the new version bar isn't above the screen`).toBe(true)
       if (!zoomed) continue
       expect(got.page[1], `${at}: the page scrolls`).toBeLessThanOrEqual(h)
       expect(got.scrolls[0], `${at}: the zoomed photo doesn't scroll sideways`).toBeGreaterThan(0)

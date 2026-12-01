@@ -147,16 +147,20 @@ h1 {
 /* A guide step takes the screen's height, less the new version bar when that shows: the two share one column a
    screen tall. Its actions are at the bottom. The picture shrinks to make room, down to its 6rem, and past that the
    step scrolls on its own above the actions, so nothing is ever under them. Its height (cqh) sets the spacing, and a
-   step that scrolls takes focus (Guide.tsx), so keys can scroll it. */
-#root:has(> .guide) {
+   step that scrolls takes focus (Guide.tsx), so keys can scroll it. The Photo screen does the same zoomed in, and
+   on a laptop. */
+#root:has(> .guide, > .photo.zoomed) {
   display: flex;
   flex-direction: column;
   height: 100dvh;
 }
-.guide {
+.guide,
+.photo.zoomed {
   flex: 1 1 0;
   width: 100%;
   min-height: 0;
+}
+.guide {
   container-type: size;
 }
 .guide .body {
@@ -443,12 +447,16 @@ h1 {
   width: 100%;
   height: auto;
 }
+/* A press held on the photo is a tap: no callout, menu (Shot.tsx) or selected label covers the photo. */
 .shot svg {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .ring ellipse {
   fill: none;
@@ -649,12 +657,9 @@ h1 {
   flex: none;
   padding: 0 16px;
 }
-/* Zoomed in on a phone, the screen is one screen tall and the photo's box takes the height the heading, the line
-   under it and the actions leave, so they stay in view and in place while the photo scrolls. Down to 96 px; past
-   that, on a phone on its side, the screen's middle scrolls above the actions too. */
-.photo.zoomed {
-  height: 100dvh;
-}
+/* Zoomed in on a phone, the screen is one screen tall, less the new version bar (above), and the photo's box takes
+   the height the heading, the line under it and the actions leave, so they stay in view and in place while the
+   photo scrolls. Down to 96 px; past that, on a phone on its side, the screen's middle scrolls above the actions. */
 .photo.zoomed .body {
   min-height: 0;
   overflow-y: auto;
@@ -664,11 +669,18 @@ h1 {
   min-height: 96px;
 }
 @media (min-width: 900px) {
+  #root:has(> .photo) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
   .photo {
     display: grid;
     grid-template: 'bar bar' auto 'side photo' minmax(0, 1fr) 'actions photo' auto / 22rem minmax(0, 1fr);
+    flex: 1 1 0;
+    width: 100%;
+    min-height: 0;
     max-width: none;
-    height: 100dvh;
   }
   .photo .bar {
     grid-area: bar;

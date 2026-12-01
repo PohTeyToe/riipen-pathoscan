@@ -75,6 +75,8 @@ export function Shot({ src, rings, onTap, onRing, hint, zoom = 1, at }: Props) {
             viewBox={`0 0 ${size.w} ${size.h}`}
             fontSize={font}
             onClick={onTap && tap}
+            // A press held on a phone opens the browser's menu over the photo; here it is only a slow tap.
+            onContextMenu={onTap && ((e) => e.preventDefault())}
             {...(onRing ? { 'aria-hidden': true } : { role: 'img', 'aria-label': `${rings.length} rings` })}
           >
             {rings.map(({ region, label, tone }, i) => {

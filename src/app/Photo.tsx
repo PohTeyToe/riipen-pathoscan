@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Region } from '../lib/find'
 import { loadImage } from '../lib/photo'
 import type { Img } from '../lib/synth'
@@ -78,6 +78,16 @@ export function Photo({ run, assay, act, back, error }: Props) {
   const [lastTap, setLastTap] = useState<[number, number]>()
   // Opened by Done on the last step: a double tap there mustn't also open the camera.
   const armed = useArmed()
+  // Continue and Back take away or turn off the button they were, so focus would be nowhere, and WebKit's Tab
+  // then goes nowhere either. The heading takes it: a screen reader reads the new count, and Tab goes on from
+  // there to Zoom in and the rings. Never scrolled to, so the photo stays still under the finger.
+  const heading = useRef<HTMLHeadingElement>(null)
+  const shown = useRef(stage)
+  useEffect(() => {
+    if (shown.current === stage) return
+    shown.current = stage
+    heading.current?.focus({ preventScroll: true })
+  }, [stage])
 
   // Always from the saved file, so a reload or a reread sees the same pixels.
   useEffect(() => {
@@ -213,7 +223,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
       <Bar field={run.field} step="Photo" />
       <main className="body">
         <div className="side">
-          <h1>{stage === 'label' ? `${order.length} of ${n} labelled` : n === kit ? `${n} tubes` : `${n} of ${kit} tubes`}</h1>
+          <h1 ref={heading} tabIndex={-1}>{stage === 'label' ? `${order.length} of ${n} labelled` : n === kit ? `${n} tubes` : `${n} of ${kit} tubes`}</h1>
           <div className="tools">
             <p className="note">
               {stage === 'rings' ? ringsNote(n) : `Tap the tubes in order: +, −, then ${samples === 1 ? '1' : `1 to ${samples}`}.`}
