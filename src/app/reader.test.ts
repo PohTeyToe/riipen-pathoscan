@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Region } from '../lib/find'
+import { discRegion, type Region } from '../lib/find'
 import type { RunRead, TubeRead } from '../lib/readers'
 import { liquidCentre, makeRun, photograph, render, type Img, type Role } from '../lib/synth'
 import { sclerotinia } from './assays/sclerotinia'
@@ -40,6 +40,8 @@ const tube = (x0: number, y0: number, x1: number, y1: number, cx = (x0 + x1) / 2
   cx: cx * p,
   cy: cy * p,
 })
+/** A ring added at (cx, cy) CSS px, r across from its middle, at `p` photo pixels to a CSS pixel. */
+const disc = (cx: number, cy: number, r: number, p = P) => discRegion(cx * p, cy * p, r * p)
 /** What a tap at (x, y) CSS px means, the same while fixing rings and labelling them, on a `w` px photo (360 CSS px wide unless said), the finder's boxes `found` (`tubes` unless said): a tube's index, or why none. */
 const means = (tubes: Region[], x: number, y: number, p = P, w = 360 * p, found = tubes) => tubeAt(tubes, found, x * p, y * p, w, p)
 /** The tubes after a tap while fixing, at (x, y) CSS px, the finder's boxes `found`. */
@@ -163,6 +165,19 @@ describe('what a tap means, at both stages (the cases each review round found)',
         expect([k, tubeAt(tubes, tubes, x, y, img.width, px)]).toEqual([k, k])
     })
   })
+  it('means neither of two rings whose discs both hold a tap off every box, at either stage', () => {
+    const found = [tube(300, 90, 320, 110)]
+    const tubes = [...found, disc(100, 100, 10), disc(112, 100, 10)]
+    expect(means(tubes, 106, 100, P, W, found)).toBe('two')
+    expect(fixTap(tubes, found, 106 * P, 100 * P, W, P)).toBe('two')
+    expect(label(tubes, found, 106, 100)).toBe('two')
+  })
+  it('in a box whose ring is off, of two rings added in it that both hold a tap, means the one a slip nearer its middle, else neither', () => {
+    // Discs 8 px across from (40, 90) and (40, 102), overlapping from 94 to 98.
+    const found = [tube(30, 50, 50, 150), tube(300, 90, 320, 110)]
+    const tubes = [found[1], disc(40, 90, 8), disc(40, 102, 8)]
+    expect([94.5, 96, 97.5].map((y) => means(tubes, 40, y, P, W, found))).toEqual([1, 'between', 2])
+  })
   it("11: a tap past a ring's line means nothing while labelling as while fixing: no reach past the drawn ring", () => {
     const tubes = [tube(20, 85, 32, 115), tube(170, 85, 182, 115), tube(320, 85, 332, 115)]
     const e = ringShape(tubes[1], W)
@@ -274,6 +289,13 @@ describe("what every tap near a spot means (tubeAt given a distance, the grower'
     expect(near(tubes, 110.4, 100, 0)).toBe('between')
     expect(near(tubes, 110.4, 100, 0.3)).toBe('between')
     expect(near(tubes, 110.4, 100, 0.5)).toBeUndefined()
+  })
+  it('answers nothing where more than five close calls meet, rather than follow only some of them', () => {
+    // 0.2 px off a tall tube's box, and 0.2 px off each of five small added rings round the tap.
+    const k = tube(30, 50, 50, 150)
+    const rings = [-60, -30, 0, 30, 60].map((a) => disc(50.2 + 1.2 * Math.cos((a * Math.PI) / 180), 100 + 1.2 * Math.sin((a * Math.PI) / 180), 1))
+    expect(near([k, ...rings], 50.2, 100, 0, [k])).toBe('between')
+    expect(near([k, ...rings], 50.2, 100, 0.5, [k])).toBeUndefined()
   })
   it("answers nothing near the edge of a box whose ring is off, where a neighbour's drawn ring holds the taps off the box", () => {
     // 0.3 px off the box, inside the small tube's drawn ring: that tube; 0.5 px round it, some taps are on the box.

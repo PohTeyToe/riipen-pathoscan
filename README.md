@@ -18,7 +18,7 @@ npm install
 npx playwright install chromium webkit   # once: the end-to-end tests drive both, the photo scripts Chromium
 npm run dev         # http://localhost:5102/app.html (field app) and / (demo page)
 npm run typecheck   # tsc, no output when clean
-npm test            # 202 unit tests in 13 files (vitest)
+npm test            # 205 unit tests in 13 files (vitest)
 npm run e2e         # 47 end-to-end tests (Playwright) in Chromium and in WebKit: builds, serves on ports 5112 and 5113, drives the field app and checks the demo page loads
 npm run build       # type-check, then the static site in dist/
 npm run preview     # serves dist/ on port 5102

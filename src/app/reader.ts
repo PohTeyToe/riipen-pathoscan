@@ -103,7 +103,7 @@ export function tubeAt(tubes: Region[], found: Region[], x: number, y: number, w
   const nearest = (is: Is, ks: number[], far: (k: number) => number) => ks.find((i) => ks.every((j) => j === i || is(far(j) - far(i) - slip, 2))) ?? 'between'
   /** Off every box: on one ring's own pixels, it; else within drawn rings, the nearest by a slip of every tube. */
   const rings = (is: Is): number | Miss => {
-    const on = tubes.flatMap((r, k) => (is(-edge(r, x, y), 1, r) ? [k] : []))
+    const on = tubes.flatMap((r, k) => (is(-edge(r, x, y)) ? [k] : []))
     if (on.length) return on.length > 1 ? 'two' : on[0]
     const ringed = tubes.flatMap((r, k) => (is(inRing(r, x, y, width, px)) ? [k] : []))
     if (!ringed.length) return 'far'
@@ -112,27 +112,24 @@ export function tubeAt(tubes: Region[], found: Region[], x: number, y: number, w
     return typeof k === 'number' && ringed.includes(k) ? k : 'between'
   }
   const rule = (is: Is): number | Miss => {
-    const boxes = found.filter((r) => is(-edge(r, x, y), 1, r))
+    const boxes = found.filter((r) => is(-edge(r, x, y)))
     if (boxes.length > 1) return 'two'
     if (!boxes.length) return rings(is)
     const [box] = boxes
     if (tubes.includes(box)) return tubes.indexOf(box)
-    const mine = tubes.flatMap((r, k) => (r.r !== undefined && edge(box, r.cx, r.cy) <= 0 && is(-edge(r, x, y), 1, r) ? [k] : []))
+    const mine = tubes.flatMap((r, k) => (r.r !== undefined && edge(box, r.cx, r.cy) <= 0 && is(-edge(r, x, y)) ? [k] : []))
     return mine.length ? nearest(is, mine, (k) => Math.hypot(x - tubes[k].cx, y - tubes[k].cy)) : 'far'
   }
   return eachWay(rule, h)
 }
 
-/**
- * A test that a distance v is 0 or more, given that it moves `moves` photo pixels per pixel the tap moves; `of`,
- * the region whose edge it measures, if any.
- */
-type Is = (v: number, moves?: number, of?: Region) => boolean
+/** A test that a distance v is 0 or more, given that it moves `moves` photo pixels per pixel the tap moves. */
+type Is = (v: number, moves?: number) => boolean
 
 /**
  * The answer `rule` gives down every way the tests within h of a tap can go, if it is one; else undefined. A
- * test of the same region (`of`) goes the same way each time it is asked. Past 5 tests that can go either
- * way, undefined.
+ * test asked twice may go two ways, which can only add answers, never take away the true one. Past 5 tests
+ * that can go either way, undefined, so the cost stays bounded.
  */
 function eachWay<T>(rule: (is: Is) => T, h: number): T | undefined {
   const answers = new Set<T>()
@@ -140,14 +137,10 @@ function eachWay<T>(rule: (is: Is) => T, h: number): T | undefined {
   const split = {}
   for (let way = ways.pop(); way; way = ways.pop()) {
     let n = 0
-    const asked = new Map<object, boolean>()
-    const is: Is = (v, moves = 1, of) => {
+    const is: Is = (v, moves = 1) => {
       if (h === 0 || Math.abs(v) > moves * h) return v >= 0
-      if (of && asked.has(of)) return asked.get(of)!
       if (n === way.length) throw split
-      const go = way[n++]
-      if (of) asked.set(of, go)
-      return go
+      return way[n++]
     }
     try {
       answers.add(rule(is))
