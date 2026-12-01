@@ -1,76 +1,113 @@
-# Tube Reader
+# PathoScan Field and the tube reader
 
-A browser tool that reads a photo of a colorimetric LAMP run tube by tube. It compares each tube with the run's own positive and negative controls, and when a tube sits between them it holds the call for a person to read. A naive reader sits next to it for comparison: one fixed hue cut on the camera's colour.
+PathoScan Field is an offline phone web app for the PathoBox, PathoScan's field colour-change LAMP test. A run has 10 tubes: a positive control, a negative control and up to 8 samples. The app guides the grower through the test, takes a photo of the finished tubes, and reads each sample against that run's own two controls. A tube the reader can't call with confidence is held for the grower to read by eye. Saved runs carry spray advice for Sclerotinia on canola and export as a CSV.
 
-Built by Abdallah Safi for PathoScan's Riipen Level UP project, "AI Enhancement for PathoBox". Not made or endorsed by PathoScan. It makes calls on colour. It doesn't diagnose anything, and nothing here says how a field or a crop is doing.
+It was built by Abdallah Safi for PathoScan Technologies' Riipen Level UP project, "AI Enhancement for PathoBox". It is not made or endorsed by PathoScan. It reads colour. It doesn't diagnose anything.
 
-Live: https://riipen-pathoscan.vercel.app
+- Field app: https://riipen-pathoscan.vercel.app/app.html, deployed from `main`
+- Demo page: https://riipen-pathoscan.vercel.app, an older page that compares the reader with a fixed hue cut on synthetic runs and public photos
 
-## What you can do on the page
+How the reader works and why, with every number and its source, is in [docs/method-notes.md](docs/method-notes.md).
 
-The page calls the calibrated reader **Tube Reader** and the naive one **Fixed cut**. The rest of this README keeps "calibrated" and "naive".
+## Run it, test it, build it
 
-1. **The first screen** reads one synthetic run in three steps: the positive control came out weak, a midpoint rule calls two in-between negatives positive, and the calibrated reader flags the control and holds those two for a look. The steps play once on their own, with a Pause button. If the browser asks for reduced motion they wait for a tap. The run is seed 22 of the weak-control scenario, the first one where the midpoint rule makes two wrong calls, the calibrated reader none, and the control reads weaker than three samples. That is the pattern measured in PathoScan's photo (below). Every caption is computed from the run, and `src/page.test.ts` checks both the captions and the seed rule.
-2. **The case-study photo** as a chart: the hue of each tube, its handwritten call, the midpoint between the controls and the positive control's hue. The numbers come from `data/case-study.json`.
-3. **The lab.** A typical run (seed 7, the first that matches the eval's per-run averages) with a row of lights under the tubes for each reader. Pick run pH shift, light colour or exposure and drag the slider: the run redraws and both readers re-read it. The slider steps through the points of the eval's sweeps, and the chart and counts beside it are those sweeps from `data/eval.json`, so the numbers on screen are the eval's, not a fresh sample. Light colour barely moves either reader; a shift toward pink breaks the fixed cut. Scenarios (weak positive control, acidic extract, glare, a bubble, low volume) and New run change the run. Tap a light for what the camera saw, the colour with the paper made white, and what each rule decided and why.
-4. **The eval**: both readers on the 16,000 held-out samples, as unit charts (one square is 16 samples) with the exact counts.
-5. **Real photos**: the same readers on 27 real photos, scored against the paper's results. It opens on the first photo whose plate has both controls for every assay. Switch reader, drag the cut or the edges of the held band, pick a well from the list or the photo, and see the matrix for that photo. **Your photo** takes your own: it finds the coloured liquid, takes the first two tubes as the controls (you can change that), and lets you place tubes by hand if it misses. Mark what each tube really was and the matrix scores both readers. The photo never leaves the browser.
+Node 22 (22.12 or later) or Node 24. Vitest 5 needs one of those. Keep `.npmrc`, which sets `legacy-peer-deps=true`.
 
-Synthetic runs are labelled as such. The SYBR Green I note sits with the real photos and in the footer.
+```bash
+npm install
+npx playwright install chromium   # once: the end-to-end tests and the photo scripts drive Chromium
+npm run dev         # http://localhost:5102/app.html (field app) and / (demo page)
+npm run typecheck   # tsc, no output when clean
+npm test            # 186 unit tests in 12 files (vitest)
+npm run e2e         # 31 end-to-end tests (Playwright): builds, serves on port 5112, drives the field app and checks the demo page loads
+npm run build       # type-check, then the static site in dist/
+npm run preview     # serves dist/ on port 5102
+```
 
-## Data, and what is real
+The service worker exists only in a build, so test offline behaviour with `npm run build` and `npm run preview`, or with `npm run e2e`. The end-to-end tests run in Chromium set up as a Pixel 7 (412 by 839, touch), some at smaller sizes. The camera, share sheet, install offer and location are stand-ins there.
 
-**Synthetic runs** are drawn pixel by pixel by `src/lib/synth.ts`, so their truth is known. Each tube's colour comes from a mix of phenol red's pink and yellow forms. Fill height, glare, bubbles, paper tint, a shadow, noise, light colour and exposure vary from run to run. Everything about them is my assumption, labelled synthetic on the page:
+## How a run goes through the app
 
-| Assumption | Value | Basis |
+The app is one page, `app.html`, with hash routes: `#/` (Runs), `#/new` (New run) and `#/run/<id>` (`src/app/App.tsx`).
+
+1. Runs (`src/app/Runs.tsx`) lists saved runs, newest first, with field, test, date and result. It shows the build at the bottom ("Build c78a66c") and offers to install the app.
+2. New run (`NewRun.tsx`): the test (Sclerotinia on canola, the default, or Another PathoBox test), the field name, notes and, if the grower taps Add location, the phone's location.
+3. Guide (`Guide.tsx`, steps in `assays/sclerotinia.ts`): nine steps, each with a drawing. Three have timers (20, 30 and 5 minutes). A timer is stored as its start time, so it survives a reload. Another PathoBox test (`assays/other.ts`) has no guide and goes straight to the photo.
+4. Photo (`Photo.tsx`, `Shot.tsx`, `reader.ts`, `camera.ts`). Take photo asks for the rear camera. The app saves the photo once as a JPEG no more than 1,400 pixels on its long side and reads only that file. The finder rings each tube it sees. The grower taps a stray ring to remove it and taps a tube with no ring to add one. With 3 to 9 rings the button says how many samples it will read ("Read 6 samples"). Then the grower taps the tubes in the order on the paper: +, −, then 1 to 8. Tapping a labelled tube again undoes it and every label after it. The tap handling is in `src/app/reader.ts` (`tapRings`, `ringAt`, `tapInOrder`) and `Photo.tsx`.
+5. Continue reads the tubes (`readTubes` in `reader.ts`, which calls the reader in `src/lib`) and saves the read with the rings in label order.
+6. Result (`Result.tsx`, rules in `run.ts`): "2 of 8 positive" over the advice, or why there is none. A refused run says Invalid run or Photo not read with the reader's reason, and offers Retake photo when the reason asks for a new photo. Each held tube has Yellow and Pink buttons. A tap never changes a call the reader made, and on a refused run taps are only notes.
+7. Runs then shows Treat, Don't treat, No advice, Invalid run or Photo not read. While held tubes could still change the advice, or on a test with no spray rule until every held tube is called, a read run shows how many are left ("Call 2 held tubes").
+8. Export (`csv.ts`) makes the CSV described below. A phone that can share files gets the share sheet, anything else a download.
+
+To add a test, add a file in `src/app/assays/` and list it in `assays/index.ts`. A test's spray rule, if PathoScan has given one, sits in that file. Never change or reuse a test's or a step's `id`: saved runs refer to them.
+
+## How the reader makes a call
+
+In short (details and numbers in [docs/method-notes.md](docs/method-notes.md)):
+
+1. It finds the liquid in each ring and takes its median colour, divided by the white of the paper right around the tube, as a hue.
+2. It places each sample on a scale from the negative control (0) to the positive control (1).
+3. A curve fit on synthetic runs turns that place into a score. Positive at 80% or more, negative at 20% or less, held in between. A tube is called only when every colour the photo's light allows gives the same answer.
+4. Checks come first. Controls that don't separate make an Invalid run. A control the photo can't show (no colour, or clipped by the camera) makes it Photo not read. A sample with too few clear pixels, glare, too little colour, clipping or an odd size is held with its reason.
+5. Spray advice: Sclerotinia on canola, treat at 2 positives of 8 samples. Other tests and other sample counts get no advice.
+
+The reader code is `src/lib/find.ts` (finding and measuring), `src/lib/color.ts` (colour maths) and `src/lib/readers.ts` (the calls). The model is two numbers and two cutoffs in `data/eval.json`. `src/app/reader.ts` connects the reader to the Photo screen.
+
+## What stays on the phone
+
+The app has no server, account or analytics. Its one request of its own fetches `app-version.json`, the build number, and sends nothing. Runs, photos and locations stay in the browser's storage on the phone until the grower taps Export. Clearing the browser's data for the site deletes every run, and there is no backup. The app asks the browser to keep its storage when a run starts. Safari can delete a website's data after seven days of use without a visit to the site, so on an iPhone Runs says to install the app to the home screen first (`src/app/install.ts`).
+
+Storage is IndexedDB (`src/app/store.ts`): the `pathoscan-field` database for runs and `pathoscan-photos` for photos. A photo is stored as its bytes and type, because WebKit refuses a Blob in IndexedDB in a private tab. A run (`Run` in `src/app/run.ts`, store version 6) keeps the test, field, notes, location if added, the guide's progress, the photo's key, the rings in label order, the reader's full read with every score and reason, the grower's taps, the spray rule it was read under, its outcome, the app and reader versions, and the build that read the photo. Runs read before version 6 have no build. An older run is upgraded when it is opened. A tab of an older build can't change a run a newer build has saved, and is offered Reload instead.
+
+The CSV (`src/app/csv.ts`) has one row per tube. Each row repeats the field name, test, date, time, result, positives, samples and treat-at number, then gives the tube's label, the reader's call, the grower's call, the final call, the notes, the reader's warnings and hold reason, the latitude, longitude and accuracy if a location was added, the app version, the build, the reader version and the run's ID. It holds no photo. It does hold the field name, the notes and the location.
+
+## Offline, deploys and updates
+
+- Offline. The service worker covers `/app.html` only (`vite.config.ts`, registered in `src/app/main.tsx`), so the demo page stays a plain web page. On the first visit with signal it stores what `app.html` loads: the page, code, styles, fonts, icons and the guide's drawings. After that the app opens, guides, reads and exports with no signal.
+- Deploys. The site is static (Vite, React, TypeScript). It is the Vercel project `riipen-pathoscan`, and a push to `main` on GitHub deploys it with `npm run build` into `dist/` (`vercel.json`). `vercel.json` also sends `X-Robots-Tag: noindex, nofollow` and caches hashed assets for a year.
+- The build number is the commit's first seven characters (`VERCEL_GIT_COMMIT_SHA` on Vercel, else `git rev-parse`, in `vite.config.ts`). Runs shows it, each read run stores it, and the CSV's Build column carries it.
+- How a new build reaches a phone (`src/app/update.ts`). The phone looks for a new version when the app opens or comes back into view. A new one downloads in the background and waits under "New version ready. Reload" until the grower taps Reload. Nothing switches on its own, because an open screen may still need files only the old version stored.
+
+## Scoring the reader
+
+| Command | What it does | What it prints or writes |
 |---|---|---|
-| Share of samples truly positive | 40% | My choice |
-| Positives: yellow / orange / colour never changed enough | 79% / 14.5% / 6.5% | RT-LAMP phenol-red reads against PCR in [PMC8079700](https://pmc.ncbi.nlm.nih.gov/articles/PMC8079700/), where the unchanged ones had low viral load |
-| Negatives turned orange by an acidic extract | 8% | Guess. Plant sap can be acidic |
-| Run pH shift (whole run, controls included) | uniform, -0.2 to +0.2 of the way to pink or yellow | Guess. Stands in for master-mix lot and buffer differences |
-| Light | 2700 to 6500 K and -1 to +1 stops. The cast is raised to the power 0.65 to stand in for a phone's partial auto white balance | Guess |
+| `npm run eval` | Refits the curve and the fixed cut on 600 synthetic runs, scores 2,000 others, sweeps light, exposure and pH | A `fit` line and a `test` line, then rewrites `data/eval.json` |
+| `npm run eval:real` | Scores both readers on the public SARS-CoV-2 photos in `public/real/` | Two JSON lines, then rewrites `data/real-eval.json` |
+| `npx tsx scripts/lamp-sweep.ts` | Synthetic runs through the app's own photo path in Chromium under lamps and exposure changes (below). The full table takes about an hour | A table on the screen. `--json` saves every read |
+| `npx tsx scripts/check-app-path.ts <manifest.json> > out.json` | Real photos through the app's own photo path in Chromium, upright and turned 180 degrees, with taps at points you give | A line per photo on the screen, the reads as JSON |
+| `npx tsx scripts/read-runs.ts <manifest.json> > out.json` | A batch of photos with named tubes and control groups, read without the app's photo path | The reads as JSON |
+| `npm run measure -- <photo>` | One photo: what the finder and each reader see | A table on the screen |
 
-**Real photos.** 27 photos of colorimetric RT-LAMP plates for SARS-CoV-2 from Bokelmann, Nickel, Maricic, Pääbo, Meyer, Borte and Riesenberg, "Point-of-care bulk testing for SARS-CoV-2 by combining hybridization capture with improved colorimetric LAMP", *Nature Communications* 12, 1467 (2021), [doi:10.1038/s41467-021-21627-0](https://doi.org/10.1038/s41467-021-21627-0). The photos are on Zenodo, [record 4476336](https://zenodo.org/records/4476336), released under **CC0**. `public/real/` holds copies downscaled to 1400 px.
+Both `eval` commands rewrite their result files. If only the date and the run time change, the numbers reproduced, and `git checkout -- data/` puts the files back. `scripts/grower.ts` is the grower's taps for `check-app-path.ts` and `lamp-sweep.ts`: it calls the Photo screen's own tap functions, so the scripts tap as the app does. The manifest format is at the top of each script. Keep manifests, photos and output for anyone's private photos outside this repo.
 
-The labels in `data/real/labels.json` are mine. Claude read the paper's figure legends, Supplementary Tables 3 and 4 and the Source Data spreadsheet, then placed each well with code and checked the placement on overlays. Truth is the paper's RT-qPCR result, the sample set's known status, or the control's role. It never comes from the colour. The file records the basis for every well. 996 wells are read. Skipped: 18 wells whose content the paper doesn't document, and 2 control wells (Supp. Fig. 5c, C8 and D8) whose labels the Source Data contradicts. A disputed control can't anchor the scale. Supp. Fig. 2 is shown but not scored, because it was taken before incubation. The source data has some problems, noted in the file: Source Data column headers swapped against the photos, two Zenodo file names swapped against their in-image labels, and one control label that contradicts the data. These are plates of a human-virus assay seen from above, not plant samples or tubes on paper. They also use a different colour chemistry. The paper adds SYBR Green I after the reaction, and that turns positives from orange or red to yellow. It doesn't use phenol red's pH change. So the photos test the same reading problem on real images, not phenol red itself.
-
-**Not used:** any PathoScan photo, data, model or lab result.
-
-## Results
-
-All numbers come from the scripts below, run on the code in `src/lib`.
+PathoScan's own photos have also been read with `check-app-path.ts` and `read-runs.ts`. Those photos and results stay in the project's private reports, not in this repo.
 
 ### Held-out synthetic runs (`npm run eval`, `data/eval.json`)
 
-2,000 runs, 16,000 samples, fit on 600 other runs. The naive cut (23.5°) is the best single cut for the training runs under every training light. The calibrated reader's logistic model has w0 = -3.64 and w1 = 7.74, and its band holds p from 0.2 to 0.8.
+2,000 runs, 16,000 samples, fit on 600 other runs. The fixed cut (23.5°) is the best single cut on the camera's hue for the training runs. The reader's curve has w0 = −3.64 and w1 = 7.74, and it holds scores from 20% to 80%.
 
 | | Wrong | Held | Right among calls made |
 |---|---|---|---|
-| Naive | 1,249 | 0 | 92.2% |
-| Calibrated | 256 | 7,630 (48%) | 96.9% |
+| Fixed cut | 1,249 | 0 | 92.2% |
+| Reader | 256 | 7,630 (48%) | 96.9% |
 
-412 positives never changed colour enough to see. They are all 412 of the naive reader's misses in that group. The calibrated reader gets 222 of them wrong and holds the other 190. No colour reader gets them right. The naive reader's losses are mostly the orange middle: it calls 639 of 917 weak positives negative. The calibrated reader holds 835 of those and gets none wrong.
+412 positives never changed colour enough to see. The fixed cut calls all 412 negative. The reader calls 222 of them negative and holds the other 190. No colour reader gets them right. The fixed cut's other losses are mostly the orange middle: it calls 639 of 917 orange positives negative, where the reader holds 835 and gets none wrong. The reader's other 34 errors are negatives turned orange by an acidic extract.
 
-What surprised me: **light colour doesn't break the fixed cut** in this model. A warm cast squeezes hues together, and the best cut sits near the hue that moves least. What breaks it is a pH shift shared by the whole run. At -0.3 the naive reader makes 87 wrong calls per 320 samples against 26 with no shift, while the calibrated reader stays at 7 to 8. Overexposed photos are where the calibrated reader holds most. At 0 stops and below it holds 40 of 320 samples, one in eight. From +0.5 stops the camera clips the paper's red, and a colour read against a clipped white has no bound, so it holds every sample and asks for a retake with less light. At +2 stops the finder also loses 93 of 400 tubes. The runs in the table are lit anywhere from -1 to +1 stop, and about half of them clip the paper somewhere, which lifts it to 48%.
+In the sweeps, light colour barely moves the fixed cut. A pH shift shared by the whole run breaks it: at −0.3 it makes 87 wrong calls per 320 samples against 26 with no shift, while the reader stays at 7. Exposure is where the reader holds most. At 0 stops and below it holds 40 of 320 samples. From +0.5 stops the camera clips the paper, so it holds every sample and asks for a retake with less light. At +2 stops the finder also misses 93 of 400 tubes.
 
-### Real photos (`npm run eval:real`, `data/real-eval.json`)
+### Public photos (`npm run eval:real`, `data/real-eval.json`)
 
-The fair comparison covers 664 sample wells whose assay has both controls on the same plate. Only 26 of them are positive, and the chemistry differs (above), so this is a check on real photos, not a benchmark.
+26 of the 27 photos of colorimetric RT-LAMP plates for SARS-CoV-2 (credits below). The fair comparison covers the 664 sample wells whose assay has both controls on the same plate. Only 26 of them are positive, and the chemistry differs from the PathoBox's, so this is a check on real photos, not a benchmark.
 
 | | Wrong | Held |
 |---|---|---|
-| Naive (cut learned on synthetic) | 303 | 0 |
-| Naive, best cut for these wells picked with hindsight (50°) | 17 | 0 |
-| Calibrated, nothing retuned | 0 | 664 |
+| Fixed cut learned on synthetic runs | 303 | 0 |
+| Fixed cut, best for these wells picked with hindsight (50°) | 17 | 0 |
+| Reader, nothing retuned | 0 | 664 |
 | The paper's own hue calls (on the 438 of these wells it reports) | 7 | 0 |
-| Calibrated, on those same 438 wells | 0 | 438 |
 
-- A fixed cut doesn't travel. On these plates the negatives read orange, not pink.
-- The calibrated reader holds every well, because these photos are too bright to read. On all 26 the white behind the plate is clipped: it piles up at 255, and 873 of the 996 wells read take their white, or part of their range, from it. A colour read against a clipped white has no bound, and a clipped control holds every sample in its assay. The reader before this check called 123 of the 664 wells and got 9 wrong. It only looked for a median at 250 or more, so it missed whites that were partly clipped or came from the whole photo.
-- 208 more scored wells have no pair of controls on their plate. The calibrated reader holds all of them.
-- The paper's calls are more useful here: it calls all 438 wells with 7 wrong, where this reader calls none. Its cut was set for this assay and these plates. This reader saw neither before.
-- The scores use the labelled well positions. Run on the same photos, the automatic finder covers 910 of the 996 wells read here. It also returns 21 regions on wells the scores skip or on a well it already found, and 8 on no well at all.
-- The page decodes the photos with the browser, `scripts/eval-real.ts` with jpeg-js. Hues near the fixed cut can land on the other side, so a single photo's counts on the page can differ a little from a recount in Node. On the Supp. Fig. 5a plate that Zenodo labels SuppFig5_d, the fixed cut gets 31 of 45 wrong in Chrome and 25 in Node. The totals above are from Node.
+The reader holds every well because the white behind these plates is clipped, and a colour read against a clipped white has no bound. A fixed cut doesn't travel: on these plates the negatives read orange, not pink. The finder, run on the same photos, finds 910 of the 996 wells read. The page decodes photos with the browser and the script with jpeg-js, so one photo's counts on the page can differ a little from Node's. The totals are Node's.
 
 ### Light and exposure (`npx tsx scripts/lamp-sweep.ts --seeds 0-299,569,732`)
 
@@ -102,75 +139,65 @@ On the jobs both were run on, without whole-scene light or the half-stop mixed s
 
 The price is in over-exposed photos. In even light, runs at their own exposure or darker hold 10.6% of samples (10.8% before this check). From just over 0 to +0.5 stops they hold 60.2% (68.6% before), and past +0.5 stops every sample, with a request to retake with less light. The release before both held about 9% at every exposure, and got 126 tubes wrong in even light where this reader gets 80. The 2° margin stays: at 1°, two weak positives turned wrong under a lamp. The 82 unread photos are ones where that day's taps did not give one ring per tube.
 
-## PathoScan's published photo: what the tool measures
-
-The research for this project rested on one claim about the Alternaria photo on page 4 of PathoScan's greenhouse case study ([PDF](https://www.pathoscan.com/s/PathoScan-Greenhouse-Trial-Case-Study-1.pdf), Nov 24 visit). The claim: the positive control reads less yellow than three positive samples, and a midpoint rule between the controls flips three tubes. I measured it with this tool. The photo is not in this repo. `scripts/case-study-check.ts` runs on a copy you extract yourself and writes the numbers below to `data/case-study.json`.
-
-The image is 810 by 296 px, and each tube tip is about 6 to 10 px across, so the automatic finder can't read it alone. It finds 8 of the 10 tips and misses PS162 and PS169. I placed the ten read spots by hand, the same as the page's "Place tubes by hand". Then I repeated every read at 27 placements: radius 3, 4 or 5 px, each shifted up to 2 px.
-
-Raw hue at the centre placement (0° is red, 60° is yellow): positive control 25.0°, negative control -3.9°, PS162 31.8°, PS163 11.3°, PS164 6.0°, PS165 37.6°, PS166 40.0°, PS167 40.0°, PS168 22.9°, PS169 19.4°.
-
-- **Positive control less yellow than the positive samples.** It holds, and it's stronger than the claim. The control reads less yellow than **all four** tubes marked "+" (PS162, PS165, PS166, PS167), at all 27 placements. That may be why it's marked "+/-".
-- **A midpoint rule flips three tubes.** Only partly. The midpoint between the controls is about 10.5°. It calls PS168 and PS169 positive against their handwritten "−" at all 27 placements. PS163 (the corrected "*−") flips at 9 of 27, because it sits within about 1° of the midpoint. So the fair line is "two tubes for sure, a third on the edge".
-- **What the naive cut does.** The fixed 23.5° cut learned on synthetic runs matches all eight handwritten calls at 24 of 27 placements. On this photo a fixed cut does fine, and the midpoint rule is what breaks.
-- **What the calibrated reader does.** It never contradicts a handwritten call. It flags the positive control as weaker than the samples, but it counts 3 rather than 4, because PS162 has too few clear pixels to score. At this resolution it holds most tubes for too few clear pixels. It calls PS167 positive at 24 of 27 placements, PS166 at 20 and PS165 at 10, and holds everything else. On a photo this small it mostly says "read these by eye", which is the right answer but not a useful one. A box camera close to the tubes would give it hundreds of pixels per tube.
-
-So the line for any message is: "Your positive control reads less yellow than all four tubes you marked positive. A midpoint rule between the controls would call 168 and 169 positive, and 163 is within a degree of flipping." Don't claim three flips.
-
-## How it works
-
-1. **Find** (`src/lib/find.ts`). Make the paper neutral: the white of each part of the photo is the brightest third of the pixels around it, so a lamp that warms one side doesn't turn that paper into "liquid". A second pass takes each area against the first estimate, pixel by pixel, so the white follows a lamp's gradient right up to the frame instead of running cool. Keep pixels that are clearly pink, orange or yellow. Drop any region with the frame or the dark table along one side: it isn't a tube on paper. Join pieces that a glare streak or bubble splits, and sort the regions into reading order. A placed or labelled disc skips this step. Both readers get the same regions and pixels.
-2. **Measure.** Tell liquid from paper against the white map at each pixel, as the finder does, and take the per-channel median of the liquid pixels. The naive reader uses that colour's HSV hue. The calibrated reader takes each pixel against the map's white, set right by the paper in a ring around the tube (the median of the ring's pale, neutral pixels as a share of the map), and converts the median to CIELAB. The ring doesn't decide which pixels are liquid: a tube can tint the paper or plastic around it with its own colour, and a pale tube judged against that tint would show no colour at all. That white is only known so well, so each tube also gets the range of hues it could have: under each side of the ring's white (left, right, above, below), which disagree when the light changes across the tube in a way the map doesn't follow; under the ring's paper as one white for the whole tube, which disagrees when a tube that fills much of the photo has tinted the map; and, with paper on fewer than two sides, under the whole photo's white. In even light these agree to a fraction of a degree. With no paper in the ring, the map alone gives the white. Then clipping. A camera records all the light past its top as one value, and a phone's tone curve may move that value below 255 but keeps those pixels together. So in each channel the photo's clip level is a value of 228 or more where pixels pile up, at least four times as many as just below the pile and almost none above it, or 255 if there is no such pile. A JPEG smears a pile by about two values where only some channels clip, so the pile is counted with that spread. A set of pixels is clipped if a quarter of it sits on the level or one above, in any channel: a median moves once half the set clips, and the synthetic camera's noise leaves only half of a clipped patch on the level. Every set a colour or a white comes from goes through that one test: the liquid, the ring's paper, each side of the ring, the white map at the tube, and the whole photo's white where the range uses it. If any is clipped, the camera saw at least that much light there and maybe far more, so the tube is marked clipped. This is a heuristic, checked on the synthetic runs and the public real photos, not a measured boundary for phone JPEGs.
-3. **Scale** (`src/lib/readers.ts`). The calibrated reader puts each sample on a line from the negative control's Lab hue (0) to the positive control's (1). With several positive controls it uses the one that turned furthest and flags any that didn't turn. Several negative controls are averaged if they agree. If they don't, one may be contaminated, and it holds the group. A one-feature logistic model maps the position to p. A plate with two assays is read as two groups, each against its own controls.
-4. **Call or hold.** A tube is positive only if every hue its range allows, read against every hue the controls' ranges allow, gives p ≥ 0.8. It is negative only if every one gives p ≤ 0.2. Each range reaches at least 2° either side, about what photos of the same tubes under a lamp, in shade or at another exposure differ by. Anything else is held. A flag counts the tubes held only for their range and asks for a retake in even light, not too bright. A clipped tube has no colour to call: it is held, with "Too bright here. Retake with less light." A clipped control fails the run with the same request. The field app shows every held tube's reason beside it and in the CSV, and offers Retake photo whenever a reason asks for one: it goes back to the photo step of the same run, keeping the guide's progress. It also holds tubes with fewer than 25 clear pixels or too little colour, and a found sample whose box is over three times the size of the run's median found box, since that region has likely spread into paper or table. It holds the whole run when the controls are under 20° apart, and it flags a positive control that reads weaker than samples.
-
-The "model" is a two-parameter logistic regression. I don't call it AI. All of it runs in the browser in milliseconds.
-
-## What it can't tell you
-
-- Phenol red reads pH, not DNA. An acidic plant extract can turn a negative orange with no amplification. Reading against the controls helps. Comparing each tube with its own colour at the start of the run would help more.
-- A positive whose colour never changed enough to see, for example from a low amount of target, looks negative to any colour reader.
-- An end photo can't see when a tube turned, so it can't tell a late, non-specific turn from a real one. A frame a minute from the box could.
-- Colour isn't severity. LAMP saturates, so how yellow a tube ends up says little about how much target it started with. This tool reads tubes. It says nothing about a plant or a field.
-- A tube with no paper visible beside it is read against the white map alone, which is smoothed over an eighth of the photo. Its range takes in the whole photo's white, so under a lamp it is held more often. Keep paper in view around each tube.
-- The clipping check is a heuristic. A tone curve that takes more than about a third of a stop off the highlights moves the clip level below where the reader looks. The level is one per photo, so a phone that tone-maps parts of the photo differently can hide clipping in some of them. Once lowered, a thin layer of clipped light, or one the JPEG smears widely, doesn't stand out, and in the sweep above that calls four weak positives negative. Evenly lit paper with nothing brighter in the photo can look like a pile, and then the reader holds tubes or fails a run it could have read.
-- Clipping that the camera then tone-maps, darkened about 0.4 stop or more or smeared by noise, can't be detected from the JPEG alone. A Codex review reproduced a confident wrong call that way: seed 3 a stop brighter and darkened 0.4 stop has its acidic negative called positive, nothing held for it. The release now live (8ea660e) calls it wrong too.
-- Under a very warm light over the whole scene, about 1800 K, an orange positive can still be called negative with confidence. The release before this change does the same. Retake in daylight or under a white lamp.
-- The synthetic numbers depend on my assumptions above. The real photos are a different assay in a different format. None of this has been checked on PathoBox images.
-
-## Run it
-
-Needs Node 20 or later.
-
-```bash
-npm install
-npm run dev          # http://localhost:5102
-npm test             # unit tests (vitest)
-npm run build        # type-check, then a static build in dist/
-npm run e2e          # Playwright: builds, serves on 5112, runs the field app offline and checks the demo (Chromium)
-npm run eval         # refit and rescore the synthetic eval, writes data/eval.json (about a minute)
-npm run eval:real    # score the real photos, writes data/real-eval.json
-npx tsx scripts/lamp-sweep.ts      # the light and exposure check above, on seeds 0 to 199 (add --seeds 0-299,569,732 for the table)
-npx tsx scripts/case-study-check.ts <photo.png>   # the PathoScan photo check above
-npm run measure -- <photo> [names] ["x:y:r;..."]  # any photo, found or hand-placed
-npx tsx scripts/read-runs.ts <manifest.json> > <out.json>  # a batch of photos with named tubes and control groups, as JSON on stdout
-npx tsx scripts/check-app-path.ts <manifest.json> [overlay-dir] > <out.json>  # real photos through the field app's Photo path in Chromium, upright and turned 180 degrees, calls compared per label
-npx tsx scripts/thumbs.ts                          # redraw the photo picker's thumbnails
-```
-
-The site is static (Vite, React, TypeScript) with no backend. `vercel.json` sends `X-Robots-Tag: noindex` and caches hashed assets. `.npmrc` sets `legacy-peer-deps` because npm 10.8 trips on Vite 8's optional peers.
-
-## Layout
+## Map of the repo
 
 ```
-src/lib/        colour maths, synthetic renderer, finder, readers, eval, real-photo reader, tests
-src/run.ts      a synthetic run as the page shows it: drawn, found, measured, read by all three rules
-src/caseStudy.ts the case-study numbers the page charts
-src/components/ hero story, rack and lights, case-study chart, lab, sweep chart, eval, real-photo bench, stage, scale strip, matrix, tube detail
-src/page.test.ts checks the page's runs and numbers against what it says about them
-app.html, src/app/ the field app (in progress): offline runs on the phone, of Sclerotinia on canola (a step guide with a drawing on each step and timers) or another PathoBox test (no guide), the photo with rings and tubes labelled by tapping them in order (+, −, then 1 to 8 samples, or fewer), and the result, with a CSV export (one row per tube). Spray advice is given only for Sclerotinia on canola with all 8 samples. Its service worker covers /app.html only
-e2e/            Playwright test for the field app
-scripts/        eval, real-photo eval, photo measurement, image IO for Node
-data/           eval.json, real-eval.json, real/labels.json
-public/real/    the 27 CC0 photos, downscaled, and thumbs/ for the picker
+app.html                 the field app's page
+src/app/                 the field app
+  App.tsx, main.tsx        routes, and the service worker's registration
+  Runs, NewRun, Guide, Photo, Shot, Result (.tsx)   the screens
+  reader.ts                the Photo screen's steps without the screen: rings, taps, labels, read
+  run.ts                   a run's shape (store version 6), the spray rule's tally, outcome labels, READER_VERSION
+  store.ts                 IndexedDB: runs and photos, one change per transaction, stale tabs refused
+  csv.ts                   the CSV and its export
+  camera.ts                the saved JPEG
+  update.ts, install.ts    new versions and Reload, and the install offer
+  timer.ts, ui.tsx, visible.ts   guide timers, shared bits, refresh on coming back into view
+  assays/                  one file per test: Sclerotinia on canola (guide, drawings, spray rule) and Another PathoBox test
+src/lib/                 the reader, shared by the app, the demo page and the scripts
+  find.ts                  finds the liquid and measures each tube against the paper
+  readers.ts               the calls: control checks, score, cutoffs, hold reasons, and the fixed cut
+  color.ts                 colour maths
+  photo.ts                 decodes a photo in the browser at no more than 1,400 pixels
+  synth.ts, rng.ts         synthetic runs with known answers
+  evaluate.ts              scores readers on synthetic runs and fits the curve
+  real.ts, realData.ts     the public photos and their labels
+data/eval.json           the model (params) and the synthetic scores
+data/real-eval.json      the scores on the public photos
+data/real/labels.json    each public well's role and truth, with its source
+data/case-study.json     the demo page's case-study chart
+scripts/                 eval, eval-real, lamp-sweep, check-app-path, grower (shared taps), read-runs, batch,
+                         measure-photo, case-study-check, thumbs, io (Node image files)
+e2e/app.e2e.ts           the end-to-end tests
+e2e/live-store-8ea660e.js  an old build's store, to test that an old tab can't overwrite newer runs
+index.html, src/*.tsx, src/components/   the demo page
+public/                  the app's manifest and icons, the public photos and their thumbnails
+vite.config.ts           the build, the service worker's file list, the build number
+vercel.json              deploy settings and headers
 ```
+
+Unit tests sit next to the code they test (`*.test.ts`), plus `src/page.test.ts` for the demo page's numbers.
+
+## Known limits
+
+- Two tap faults on the Photo screen. While labelling, a tap on the far end of a tall ring does nothing. When two tubes sit very close on screen, a tap on one can label its neighbour, which can swap a control. A redesign of the tap handling is under way.
+- On an iPhone-sized screen in WebKit, guide steps 2, 7 and 9 are too tall and overflow. A fix is under way.
+- Chromium and WebKit shrink the photo differently, so a tube near the 20% cutoff can be held in one browser and negative in the other. See [weakness 5 in the method notes](docs/method-notes.md#10-known-weaknesses-and-what-would-fix-each).
+- The reader's own weaknesses, each with what would fix it, are in the method notes: a positive whose colour barely changed can be called negative, a weak control still sets the scale, an acidic extract can turn a negative orange, clipping a phone tone-maps can hide, a very warm light (about 1,800 K) can make confident wrong calls, and many tubes are held.
+- Clearing the browser's data deletes every run. There is no backup and no sync.
+
+## What is not validated
+
+- No canola call has been scored against anyone's reading. PathoScan's marks on its photos are needed for that.
+- Nothing has run on a real phone: not the camera, the phone's own photo processing, the share sheet or the home-screen install. Safari itself, Firefox and Samsung Internet are untested. The end-to-end tests run in desktop Chromium set up as a phone.
+- The curve and cutoffs come from synthetic runs. See [section 9 of the method notes](docs/method-notes.md#9-how-the-model-was-fit-and-what-that-means-for-trust).
+
+## The demo page and its data
+
+The demo page at `/` (`index.html`, `src/App.tsx`, `src/components/`) came first. It plays one synthetic run with a weak positive control, then shows a chart of PathoScan's published greenhouse case-study photo, a lab where light, exposure and pH change a synthetic run, the eval above as unit charts, and the public photos, where a visitor can also try a photo of their own. The page calls the reader "Tube Reader" and the fixed cut "Fixed cut". Its numbers come from `data/eval.json`, `data/real-eval.json` and `data/case-study.json`, and `src/page.test.ts` checks its captions against them. The synthetic runs' assumptions are listed in [section 9 of the method notes](docs/method-notes.md#9-how-the-model-was-fit-and-what-that-means-for-trust). The page has no service worker.
+
+The public photos are 27 photos of colorimetric RT-LAMP plates for SARS-CoV-2 from Bokelmann, Nickel, Maricic, Pääbo, Meyer, Borte and Riesenberg, "Point-of-care bulk testing for SARS-CoV-2 by combining hybridization capture with improved colorimetric LAMP", *Nature Communications* 12, 1467 (2021), [doi:10.1038/s41467-021-21627-0](https://doi.org/10.1038/s41467-021-21627-0). They are on Zenodo, [record 4476336](https://zenodo.org/records/4476336), under CC0. `public/real/` holds copies shrunk to 1,400 pixels. One, Supp. Fig. 2, was taken before incubation and is shown but not scored. These plates use SYBR Green I added after the reaction, not phenol red, so they test the same reading problem on real images, not the PathoBox chemistry.
+
+The labels in `data/real/labels.json` were made by hand from the paper's figure legends, Supplementary Tables 3 and 4 and the Source Data, with each well placed by code and checked on overlays. Truth is the paper's RT-qPCR result, the sample set's known status, or the control's role, never the colour. The file records the basis for every well, the wells left out and why, and the problems found in the source data.
+
+`scripts/case-study-check.ts` measures PathoScan's published case-study photo for the chart. The photo is not in this repo: the script takes a copy you extract from the public PDF named at its top, and writes only the numbers to `data/case-study.json`.
