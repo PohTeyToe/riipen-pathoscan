@@ -16,7 +16,7 @@
 // another checkout's reader (a release, say); the photos always come from this checkout, so two roots read
 // the same pixels. A root from before Nov 27 is tapped by its own build's rule, as the first line out says. --vs counts the tubes this read calls wrong that another sweep's JSON (same jobs) read
 // right or held.
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { chromium } from '@playwright/test'
 import { createServer } from 'vite'
@@ -105,19 +105,18 @@ const family = (j: Job) =>
   ((j.lamp ? (j.lamp.kelvin ? 'lamp' : 'shade') : j.cast ? 'cast' : '') + (j.ev ? (j.lamp || j.cast ? ' + EV' : 'EV') : '') || (j.darken ? 'own EV' : 'even')) +
   (j.darken ? ', darkened' : '')
 
-// Plain transforms, no app config: only the reader's modules are loaded, from the root, and the photo's and
-// the grower's taps, from this checkout.
+// Plain transforms, no app config: the reader's modules and the grower's taps are loaded from the root, and
+// the photo from this checkout.
 const server = await createServer({ root, configFile: false, logLevel: 'error', server: { port: 5133, strictPort: false, fs: { strict: false } } })
 await server.listen()
 const base = server.resolvedUrls!.local[0]
 const fromHere = (path: string) => `/@fs/${resolve(here, path).replaceAll('\\', '/')}`
 const synthUrl = fromHere('src/lib/synth.ts')
-const growerUrl = fromHere('scripts/grower.ts')
-// A reader from before tubeAt took taps by its own rule: a missed tube or a stray ring judged by ringAt and a
-// reach, and its tapRings (given that reach before Nov 27, the photo's width after). Its runs are tapped that
-// way, never with this checkout's grower, which would pass off the new rule as that build's.
-const ownTaps = typeof (await server.ssrLoadModule('/src/app/reader.ts')).tubeAt !== 'function'
-const taps = ownTaps ? "the root's own rule from before tubeAt (ringAt and tapRings)" : "this checkout's scripts/grower.ts"
+// A root is tapped by its own grower, never this checkout's, which would pass off another rule as that build's.
+// A root from before scripts/grower.ts took taps by its own rule: a missed tube or a stray ring judged by ringAt
+// and a reach, and its tapRings (given that reach before Nov 27, the photo's width after).
+const ownTaps = !existsSync(resolve(root, 'scripts/grower.ts'))
+const taps = ownTaps ? "the root's own rule from before scripts/grower.ts (ringAt and tapRings)" : "the root's own scripts/grower.ts"
 const browser = await chromium.launch()
 const results = new Map<string, Read>()
 const t0 = Date.now()
@@ -130,7 +129,7 @@ async function worker(queue: Job[]) {
   await page.goto(new URL('/__sweep.html', base).href)
   for (let job = queue.shift(); job; job = queue.shift()) {
     const read: Read = await page.evaluate(
-      async ({ job: { seed, layout, lamp, cast, ev, darken }, synthUrl, growerUrl, ownTaps }) => {
+      async ({ job: { seed, layout, lamp, cast, ev, darken }, synthUrl, ownTaps }) => {
         const load = (path: string) => import(/* @vite-ignore */ path)
         const reader: typeof import('../src/app/reader') = await load('/src/app/reader.ts')
         const { encodePhoto }: typeof import('../src/app/camera') = await load('/src/app/camera.ts')
@@ -152,10 +151,11 @@ async function worker(queue: Job[]) {
           if (ownTaps) {
             // That build's rule; its tapRings took a reach before Nov 27 (no ringShape), the photo's width after.
             const old = reader as unknown as {
+              REACH_PX: number
               ringAt: (r: Region[], x: number, y: number, reach: number) => number
               tapRings: (r: Region[], x: number, y: number, ...rest: number[]) => Region[]
             }
-            const reach = (reader.REACH_PX * img.width) / 390
+            const reach = (old.REACH_PX * img.width) / 390
             const fix = (rs: Region[], x: number, y: number) => old.tapRings(rs, x, y, ...('ringShape' in reader ? [img.width, img.width / 390] : [reach]))
             let rings = reader.findRings(img)
             const hits = () => pts.map((p) => old.ringAt(rings, ...p, reach))
@@ -172,12 +172,16 @@ async function worker(queue: Job[]) {
             if (rings.length !== pts.length || order.includes(-1)) return { error: 'taps did not give one ring per tube' }
             return { rings, order }
           }
-          const taps: typeof import('./grower') = await load(growerUrl)
-          const { fixRings, label } = taps.grower(reader, img.width)
-          const fixed = fixRings(reader.findRings(img), pts)
+          // The root's grower: since tubes keep their boxes it gives tubes and a label order or why not; before, rings and an order or null.
+          type Grower = typeof import('./grower')['grower']
+          type Old = (r: typeof reader, w: number) => { fixRings: (f: Region[], p: [number, number][]) => { error: string } | { rings: Region[] }; label: (r: Region[], p: [number, number][]) => number[] | null }
+          const grower: Grower | Old = (await load('/scripts/grower.ts')).grower
+          const { fixRings, label } = grower(reader, img.width) as unknown as ReturnType<Old>
+          const fixed = fixRings(reader.findRings(img), pts) as { error: string } | { rings: Region[] } | { tubes: { region: Region }[] }
           if ('error' in fixed) return { error: fixed.error }
-          const order = label(fixed.tubes, pts)
-          return typeof order === 'string' ? { error: order } : { rings: fixed.tubes.map((t) => t.region), order }
+          const rings = 'tubes' in fixed ? fixed.tubes.map((t) => t.region) : fixed.rings
+          const order = label(('tubes' in fixed ? fixed.tubes : rings) as Region[], pts) as number[] | string | null
+          return order === null ? { error: 'taps did not give one ring per tube' } : typeof order === 'string' ? { error: order } : { rings, order }
         }
         const tapped = await tap()
         if ('error' in tapped) return tapped
@@ -195,7 +199,7 @@ async function worker(queue: Job[]) {
           ev: own,
         }
       },
-      { job, synthUrl, growerUrl, ownTaps },
+      { job, synthUrl, ownTaps },
     )
     results.set(key(job), read)
     if (results.size % 500 === 0 || results.size === 8) console.error(`${results.size} of ${jobs.length} read, ${Math.round((Date.now() - t0) / 1000)} s`)
