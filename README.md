@@ -19,12 +19,12 @@ npx playwright install chromium webkit   # once: the end-to-end tests drive both
 npm run dev         # http://localhost:5102/app.html (field app) and / (demo page)
 npm run typecheck   # tsc, no output when clean
 npm test            # 186 unit tests in 12 files (vitest)
-npm run e2e         # 35 end-to-end tests (Playwright) in Chromium and in WebKit: builds, serves on ports 5112 and 5113, drives the field app and checks the demo page loads
+npm run e2e         # 36 end-to-end tests (Playwright) in Chromium and in WebKit: builds, serves on ports 5112 and 5113, drives the field app and checks the demo page loads
 npm run build       # type-check, then the static site in dist/
 npm run preview     # serves dist/ on port 5102
 ```
 
-The service worker exists only in a build, so test offline behaviour with `npm run build` and `npm run preview`, or with `npm run e2e`. The end-to-end tests run twice: in Chromium set up as a Pixel 7 (412 by 839, touch), and in WebKit set up as an iPhone 14 in Safari (390 by 664, the part of the screen Safari's bars leave), some at other sizes. Each browser has its own build and port, and the tests run one at a time, since WebKit on Windows stalls beside Chromium. The two laptop tests run in Chromium only. The camera, share sheet, install offer and location are stand-ins there. A full run takes about 7 minutes.
+The service worker exists only in a build, so test offline behaviour with `npm run build` and `npm run preview`, or with `npm run e2e`. The end-to-end tests run twice: in Chromium set up as a Pixel 7 (412 by 839, touch), and in WebKit set up as an iPhone 14 in Safari (390 by 664, the part of the screen Safari's bars leave), some at other sizes. Each browser has its own build and port, and the tests run one at a time, since WebKit on Windows stalls beside Chromium. The two laptop tests run in Chromium only. The camera, share sheet, install offer and location are stand-ins there. A full run takes about 9 minutes.
 
 ## How a run goes through the app
 
@@ -181,7 +181,7 @@ Unit tests sit next to the code they test (`*.test.ts`), plus `src/page.test.ts`
 ## Known limits
 
 - Two tap faults on the Photo screen. While labelling, a tap on the far end of a tall ring does nothing. When two tubes sit very close on screen, a tap on one can label its neighbour, which can swap a control. A redesign of the tap handling is under way.
-- A guide step taller than the screen scrolls on its own above its buttons, which never cover it. In the end-to-end tests every step fits with no scrolling at 375 and 390 wide, at each 20 px of height from 660 to 940, and at 375 by 667, 390 by 664, 360 by 740 and 430 by 932. Shorter screens, a phone on its side and larger text scroll some steps: at 375 by 540, a little shorter than an SE in Safari, eight of the nine. These sizes are browsers on Windows set up as phones, not real phones.
+- A guide step takes the screen's height below the "New version ready" bar when that shows. A step taller than that scrolls on its own above its buttons, so they never cover it, and Tab then stops on it so keys can scroll it. In the end-to-end tests every step fits with no scrolling at 375 and 390 wide, at each 10 or 20 px of height from 660 to 940, and at 375 by 667, 390 by 664, 360 by 740 and 430 by 932, without the bar. Shorter screens, a phone on its side, larger text and the bar scroll some steps: at 375 by 540, a little shorter than an SE in Safari, eight of the nine. These sizes are browsers on Windows set up as phones, not real phones.
 - Chromium and WebKit shrink the photo differently, so a tube near the 20% cutoff can be held in one browser and negative in the other. See [weakness 5 in the method notes](docs/method-notes.md#10-known-weaknesses-and-what-would-fix-each).
 - The reader's own weaknesses, each with what would fix it, are in the method notes: a positive whose colour barely changed can be called negative, a weak control still sets the scale, an acidic extract can turn a negative orange, clipping a phone tone-maps can hide, a very warm light (about 1,800 K) can make confident wrong calls, and many tubes are held.
 - Clearing the browser's data deletes every run. There is no backup and no sync.
