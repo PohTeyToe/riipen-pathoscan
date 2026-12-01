@@ -1546,11 +1546,9 @@ test('a run of three with two tubes found as one box: the box comes off, a tap o
   await expect(page.getByRole('button', { name: 'Read 1 sample' })).toBeEnabled()
 })
 
-/** A tube 20 x 100 px at 40, and three 6 px across, the first at `b`: Codex's photo at b = 64. */
-const fourTubes = (b: number) => drawnPhoto([{ x: 40, y: 100, w: 20, h: 100 }, ...[b, 180, 310].map((x) => ({ x, y: 100, w: 6, h: 6 }))])
-
 test("Codex's four tubes: after the first tube's ring comes off and a ring goes on its top, a tap on its liquid labels no other tube", async ({ page }) => {
-  const tap = await onPhone(page, 'Four tubes', fourTubes(64))
+  // A tube 20 x 100 px at 40, and three 6 px across.
+  const tap = await onPhone(page, 'Four tubes', drawnPhoto([{ x: 40, y: 100, w: 20, h: 100 }, ...[64, 180, 310].map((x) => ({ x, y: 100, w: 6, h: 6 }))]))
   const heading = (name: string) => expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
   await heading('4 of 10 tubes')
   await tap(40, 100)
@@ -1559,34 +1557,49 @@ test("Codex's four tubes: after the first tube's ring comes off and a ring goes 
   await heading('4 of 10 tubes')
   await page.getByRole('button', { name: 'Read 2 samples' }).click()
   await tap(49.5, 100)
-  await expect(page.getByRole('status')).toHaveText('That tap was on no ring. Tap the middle of a tube.')
+  await expect(page.getByRole('status')).toHaveText('That spot is on no ring. Tap the middle of a ring, or tap Back to add one there.')
   await heading('0 of 4 labelled')
   await tap(40, 60)
   await heading('1 of 4 labelled')
   await expect(page.getByRole('button', { name: 'Ring 4, labelled +: tap to undo' })).toBeAttached()
 })
 
-test("a tap on liquid the finder saw, its ring off, inside a neighbour's drawn ring, changes nothing at either stage and says why", async ({ page }) => {
-  // The small tube 3 px from the big one, so its drawn ring reaches over the big one's liquid.
-  const tap = await onPhone(page, 'Close pair', fourTubes(56))
+test("Codex's round 4: a small tube 2.5 px from a tall one, both rings off and the small one ringed again; a tap on the tall one's liquid beside it never means the small one", async ({ page }) => {
+  // Codex's layout, but the small tube 7 px across and 2.5 px off: the finder takes 8 px at 3 px as one box with
+  // the tall tube.
+  const tap = await onPhone(
+    page,
+    'Round four',
+    drawnPhoto([
+      { x: 40, y: 100, w: 20, h: 100 },
+      { x: 56.5, y: 100, w: 7, h: 7 },
+      ...[187, 317].map((x) => ({ x, y: 100, w: 20, h: 20 })),
+    ]),
+  )
   const heading = (name: string) => expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
   const note = page.getByRole('status')
   await heading('4 of 10 tubes')
-  await tap(40, 100)
-  await heading('3 of 10 tubes')
+  for (const [[x, y], n] of [
+    [[40, 100], 3],
+    [[56.5, 100], 2],
+    [[56.5, 100], 3],
+  ] as const) {
+    await tap(x, y)
+    await heading(`${n} of 10 tubes`)
+  }
+  // While fixing, a tap on the tall tube's liquid beside the small one's new ring rings the tall tube; Undo.
   await tap(49, 100)
-  await expect(note).toHaveText('A tube you took off is there. Tap the middle of a tube.')
-  await heading('3 of 10 tubes')
-  await tap(40, 100)
   await heading('4 of 10 tubes')
-  await expect(note).toHaveText('')
-  await page.getByRole('button', { name: 'Read 2 samples' }).click()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await heading('3 of 10 tubes')
+  await page.getByRole('button', { name: 'Read 1 sample' }).click()
+  // While labelling, the same tap labels nothing and says what to do; a tap on the small tube labels it.
   await tap(49, 100)
-  await expect(note).toHaveText('A tube you took off is there. Tap the middle of a ring, or Back to ring it.')
-  await heading('0 of 4 labelled')
-  await tap(40, 100)
-  await heading('1 of 4 labelled')
-  await expect(page.getByRole('button', { name: 'Ring 4, labelled +: tap to undo' })).toBeAttached()
+  await expect(note).toHaveText('That spot is on no ring. Tap the middle of a ring, or tap Back to add one there.')
+  await heading('0 of 3 labelled')
+  await tap(56.5, 100)
+  await heading('1 of 3 labelled')
+  await expect(page.getByRole('button', { name: 'Ring 3, labelled +: tap to undo' })).toBeAttached()
 })
 
 test('a tall tube the finder never saw, ringed at its top, is labelled only from inside that ring, never from the neighbour beside it', async ({ page }) => {
@@ -1599,7 +1612,7 @@ test('a tall tube the finder never saw, ringed at its top, is labelled only from
   await page.getByRole('button', { name: 'Read 2 samples' }).click()
   // Lower on its liquid, past the small tube's drawn ring: nothing.
   await tap(36, 100)
-  await expect(page.getByRole('status')).toHaveText('That tap was on no ring. Tap the middle of a tube.')
+  await expect(page.getByRole('status')).toHaveText('That spot is on no ring. Tap the middle of a ring, or tap Back to add one there.')
   await heading('0 of 4 labelled')
   await tap(36, 50)
   await heading('1 of 4 labelled')
@@ -1641,9 +1654,9 @@ test('8: a tap that does nothing says why in a plain sentence read out to screen
   await page.getByRole('button', { name: 'Read 7 samples' }).click()
   await heading('0 of 9 labelled')
   const where = await photo.boundingBox()
-  // A ring taken off is gone: a tap on its tube is on no ring.
+  // With its ring taken off, a tap on that tube is on no ring.
   await tapPhoto(page, size, [boxes[0].cx, boxes[0].cy])
-  await expect(note).toHaveText('That tap was on no ring. Tap the middle of a tube.')
+  await expect(note).toHaveText('That spot is on no ring. Tap the middle of a ring, or tap Back to add one there.')
   expect(await photo.boundingBox()).toEqual(where)
   await heading('0 of 9 labelled')
   // A tap that labels clears it.
@@ -1653,7 +1666,7 @@ test('8: a tap that does nothing says why in a plain sentence read out to screen
   expect(await photo.boundingBox()).toEqual(where)
   // A tap on bare paper, then a ring labelled from the keyboard, clears it too.
   await tapPhoto(page, size, [4, 4])
-  await expect(note).toHaveText('That tap was on no ring. Tap the middle of a tube.')
+  await expect(note).toHaveText('That spot is on no ring. Tap the middle of a ring, or tap Back to add one there.')
   expect(await photo.boundingBox()).toEqual(where)
   await tabTo(page, page.getByRole('button', { name: /^Ring \d+: tap to label −$/ }).first())
   await page.keyboard.press('Enter')
