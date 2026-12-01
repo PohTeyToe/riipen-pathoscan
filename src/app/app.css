@@ -413,6 +413,7 @@ h1 {
 /* Photo with rings */
 .camera {
   position: relative;
+  font-variant-numeric: tabular-nums; /* the count while a photo is read keeps its width */
 }
 .camera input {
   position: absolute;

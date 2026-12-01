@@ -26,10 +26,12 @@ interface Props {
   zoom?: number
   /** The point of the photo, in its pixels, that zooming in brings to the middle of the box: else the photo's middle. */
   at?: [number, number]
+  /** The photo can't be shown. */
+  onError?: () => void
 }
 
 /** The run's photo with a numbered ring on each tube. */
-export function Shot({ src, rings, onTap, onRing, hint, zoom = 1, at }: Props) {
+export function Shot({ src, rings, onTap, onRing, hint, zoom = 1, at, onError }: Props) {
   const [size, setSize] = useState<{ src: string; w: number; h: number }>()
   const hintId = useId()
   const box = useRef<HTMLDivElement>(null)
@@ -69,7 +71,7 @@ export function Shot({ src, rings, onTap, onRing, hint, zoom = 1, at }: Props) {
       {...(zoom > 1 && { tabIndex: 0, role: 'group', 'aria-label': 'Photo, zoomed in' })}
     >
       <div className="frame">
-        {src && <img src={src} alt="" onLoad={(e) => setSize({ src, w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />}
+        {src && <img src={src} alt="" onLoad={(e) => setSize({ src, w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} onError={onError} />}
         {size && font && (
           <svg
             viewBox={`0 0 ${size.w} ${size.h}`}

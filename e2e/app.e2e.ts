@@ -1,4 +1,5 @@
 import { execSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { devices, expect, test, webkit, type Browser, type Locator, type Page } from '@playwright/test'
@@ -2177,6 +2178,131 @@ test("odd photos keep their colour or are refused, never read blank: a strip 65,
   await page.locator('input[type=file]').setInputFiles(pngPhoto(100, 100, () => [...tan, 255]))
   await expect(page.getByText("Couldn't read that photo. Take it again.")).toBeVisible()
   expect(await key()).toBe(kept)
+})
+
+/**
+ * Run 12 drawn 5.5 times its usual size, 5,500 x 2,310 px: 12.7 million pixels, as a phone's camera takes, saved as
+ * a JPEG by jpeg-js, so the file is the same on every machine. Made once.
+ */
+const phonePhoto = (() => {
+  let made: { name: string; mimeType: string; buffer: Buffer } | undefined
+  return () => {
+    if (made) return made
+    const img = render(makeRun(12), 5.5)
+    return (made = { name: 'phone.jpg', mimeType: 'image/jpeg', buffer: jpegjs.encode({ ...img, data: Buffer.from(img.data.buffer) }, 90).data })
+  }
+})()
+
+/** SHA-256 of the file build 1d007a2 saved from phonePhoto, in Chromium and in WebKit alike, before the photo was read a strip at a time. */
+const PHONE_SAVED = 'f56cda8fbc558e0a7af019593ff6b51198afb0fbf9bdeb42bce364599204fd65'
+
+test('a phone-sized photo is read a little at a time: the count goes up as the screen draws, Back stops it and saves nothing, and the saved file is the one saved before', async ({ page }) => {
+  test.slow() // the guide, and a 12.7 million pixel photo read twice
+  // The page's own clock, kept before the test's fake clock replaces it.
+  await page.addInitScript(() => Object.assign(window, { realNow: performance.now.bind(performance) }))
+  await page.goto('/app.html')
+  await toPhoto(page, 'Phone photo')
+  const id = runId(page)
+  const count = page.locator('.camera [aria-hidden]')
+
+  // Back while the photo is read, on a phone slow enough that Back surely comes part way through: each read of the
+  // canvas takes 20 ms more. The page counts the reads: none may follow once the guide is back.
+  await page.evaluate(() => {
+    const read = CanvasRenderingContext2D.prototype.getImageData
+    const w = window as unknown as { realNow: () => number; reads: number; slow: boolean }
+    Object.assign(w, { reads: 0, slow: true })
+    CanvasRenderingContext2D.prototype.getImageData = function (...args: Parameters<typeof read>) {
+      w.reads++
+      for (const end = w.realNow() + 20; w.slow && w.realNow() < end; );
+      return read.apply(this, args)
+    }
+  })
+  await page.locator('input[type=file]').setInputFiles(phonePhoto())
+  await expect(count).toHaveText(/^[1-9]\d?%$/) // past the decode, part way through
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect(page.getByText(`Step ${steps} of ${steps}`)).toBeVisible()
+  await page.evaluate(() => ((window as unknown as { slow: boolean }).slow = false))
+  const reads = () => page.evaluate(() => (window as unknown as { reads: number }).reads)
+  const stopped = await reads()
+  await page.waitForTimeout(1500) // longer than the rest of the photo takes to read here, at full speed
+  expect(await reads(), 'the photo was still read after Back').toBe(stopped)
+  // No photo saved: the photos' database isn't even made until one is.
+  expect(await page.evaluate(async () => (await indexedDB.databases()).map((db) => db.name))).not.toContain('pathoscan-photos')
+  expect(await storedRun(page, id)).not.toHaveProperty('photoKey')
+
+  // Read to the end: frames keep coming while the count goes up.
+  await arm(page)
+  await page.getByRole('button', { name: 'Done' }).click()
+  await arm(page)
+  await page.evaluate(() => {
+    const w = window as unknown as { seen: [number, string][]; seeing: boolean }
+    Object.assign(w, { seen: [], seeing: true })
+    const frame = () => {
+      w.seen.push([performance.now(), document.querySelector('.camera [aria-hidden]')?.textContent ?? ''])
+      if (w.seeing) requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+  await page.locator('input[type=file]').setInputFiles(phonePhoto())
+  await expect(page.getByRole('heading', { name: '10 tubes', exact: true })).toBeVisible()
+  const seen = await page.evaluate(() => Object.assign(window as unknown as { seen: [number, string][] }, { seeing: false }).seen)
+  const counting = seen.filter(([, text]) => /[1-9]/.test(text))
+  expect(new Set(counting.map(([, text]) => text)).size, 'the count went up in steps').toBeGreaterThanOrEqual(3)
+  expect(counting.length, 'frames drawn while the count went up').toBeGreaterThanOrEqual(5)
+  const gaps = counting.slice(1).map(([t], i) => t - counting[i][0])
+  test.info().annotations.push({ type: 'longest wait between frames while counting', description: `${Math.round(Math.max(...gaps))} ms` })
+
+  // The same file as before: the strips change when the page gets a turn, never a pixel.
+  const { photoKey } = (await storedRun(page, id)) as { photoKey: string }
+  expect(createHash('sha256').update(Buffer.from(await savedPhoto(page, photoKey))).digest('hex')).toBe(PHONE_SAVED)
+})
+
+test("a photo that can't be read or shown says so, and a new one is read: a decode or an encode that never ends, and a saved photo that won't show", async ({ page }) => {
+  await page.goto('/app.html')
+  await toPhoto(page, 'Stuck photo')
+  const message = page.getByText("Couldn't read that photo. Take it again.")
+  const stuck = async (method: 'decode' | 'toBlob') => {
+    await page.evaluate((method) => {
+      const w = window as unknown as { stuck: boolean; unstick: () => void }
+      const proto = method === 'decode' ? HTMLImageElement.prototype : HTMLCanvasElement.prototype
+      const own = Object.getOwnPropertyDescriptor(proto, method)!
+      w.stuck = false
+      // Never settles, never calls back.
+      Object.defineProperty(proto, method, { configurable: true, value: () => ((w.stuck = true), method === 'decode' ? new Promise(() => {}) : undefined) })
+      w.unstick = () => Object.defineProperty(proto, method, own)
+    }, method)
+    await arm(page)
+    await page.locator('input[type=file]').setInputFiles(syntheticPhoto().file)
+    await expect(message).toHaveCount(0)
+    await expect.poll(() => page.evaluate(() => (window as unknown as { stuck: boolean }).stuck)).toBe(true)
+    await page.clock.runFor(29_000)
+    await expect(page.locator('.camera')).toContainText('Reading…')
+    await page.clock.runFor(1_000)
+    await expect(message).toBeVisible()
+    await page.evaluate(() => (window as unknown as { unstick: () => void }).unstick())
+  }
+  await stuck('decode')
+  await stuck('toBlob')
+
+  // The saved photo fails to show. The screen reads the saved file, then shows it by a second URL for it: that one
+  // leads nowhere. The rings can't be drawn, and the screen says so; Retake reads a new photo.
+  await page.evaluate(() => {
+    const make = URL.createObjectURL
+    const made = new WeakSet<Blob>()
+    URL.createObjectURL = (blob: Blob) => (made.has(blob) ? 'blob:nowhere' : (made.add(blob), make(blob)))
+    Object.assign(window, { unbreak: () => (URL.createObjectURL = make) })
+  })
+  await arm(page)
+  await page.locator('input[type=file]').setInputFiles(syntheticPhoto().file)
+  await expect(page.getByRole('heading', { name: /tubes$/ })).toBeVisible()
+  await expect(message).toBeVisible()
+  await expect(page.locator('.shot svg')).toHaveCount(0)
+  await page.evaluate(() => (window as unknown as { unbreak: () => void }).unbreak())
+  await arm(page)
+  await page.locator('input[type=file]').setInputFiles(syntheticPhoto().file)
+  await expect(page.locator('.shot svg')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '10 tubes', exact: true })).toBeVisible()
+  await expect(message).toHaveCount(0)
 })
 
 // Runs last: it rebuilds its project's build under that project's running preview server.

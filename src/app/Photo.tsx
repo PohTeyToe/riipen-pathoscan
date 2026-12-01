@@ -66,6 +66,8 @@ export function Photo({ run, assay, act, back, error }: Props) {
   /** Tube indices in label order: order[0] is +, order[1] is −, then the samples from 1. */
   const [order, setOrder] = useState<number[]>([])
   const [busy, setBusy] = useState(false)
+  /** How much of the photo has been read, from 0 to 1, while one is read. */
+  const [done, setDone] = useState(0)
   const [bad, setBad] = useState(false)
   /** Why the last tap changed nothing, until the next tap or pick does something. */
   const [miss, setMiss] = useState<Miss>()
@@ -89,24 +91,25 @@ export function Photo({ run, assay, act, back, error }: Props) {
     heading.current?.focus({ preventScroll: true })
   }, [stage])
 
+  /** Aborted once the screen is left, by Back or Runs: a photo still being read is then read no further, nor saved or shown. */
+  const left = useRef<AbortSignal>(undefined)
   // Always from the saved file, so a reload or a reread sees the same pixels.
   useEffect(() => {
-    if (!run.photoKey) return
-    let live = true
-    getPhoto(run.photoKey)
-      .then(async (blob) => {
-        if (!blob) throw new Error('No saved photo')
-        const img = await loadImage(blob)
-        if (!live) return
-        setShot({ url: URL.createObjectURL(blob), img })
-        const rings = findRings(img)
-        setFound(rings)
-        setTubes(rings)
-      })
-      .catch(() => live && setBad(true))
-    return () => {
-      live = false
-    }
+    const leave = new AbortController()
+    const signal = (left.current = leave.signal)
+    if (run.photoKey)
+      getPhoto(run.photoKey)
+        .then(async (blob) => {
+          if (!blob) throw new Error('No saved photo')
+          const img = await loadImage(blob, { signal, progress: setDone })
+          if (signal.aborted) return
+          setShot({ url: URL.createObjectURL(blob), img })
+          const rings = findRings(img)
+          setFound(rings)
+          setTubes(rings)
+        })
+        .catch(() => signal.aborted || setBad(true))
+    return () => leave.abort()
   }, [run.photoKey])
   useEffect(() => {
     if (shot) return () => URL.revokeObjectURL(shot.url)
@@ -114,11 +117,13 @@ export function Photo({ run, assay, act, back, error }: Props) {
 
   // The store refuses a photo if another tab has taken one or read the run meanwhile; the refresh then shows that.
   const take = async (file: File) => {
+    const signal = left.current!
     setBusy(true)
     setBad(false)
+    setDone(0)
     try {
-      const jpeg = await encodePhoto(file)
-      await act(() => takePhoto(run, jpeg))
+      const jpeg = await encodePhoto(file, { signal, progress: setDone })
+      if (!signal.aborted) await act(() => takePhoto(run, jpeg))
     } catch {
       setBad(true)
     }
@@ -159,14 +164,22 @@ export function Photo({ run, assay, act, back, error }: Props) {
     setMiss(undefined)
   }
 
+  // A photo is being read: the camera's, or once it is saved the saved file, before its rings show.
+  const reading = busy || (!!run.photoKey && !shot && !bad)
   const camera = (label: string, ghost?: boolean) => (
     <label className={ghost ? 'btn ghost camera' : 'btn camera'} data-arming={armed ? undefined : ''}>
-      {busy ? 'Reading…' : label}
+      {reading ? (
+        <>
+          Reading… <span aria-hidden="true">{Math.floor(done * 100)}%</span>
+        </>
+      ) : (
+        label
+      )}
       <input
         type="file"
         accept="image/*"
         capture="environment"
-        disabled={busy || !armed}
+        disabled={reading || !armed}
         onChange={(e) => {
           const file = e.target.files?.[0]
           e.target.value = ''
@@ -243,6 +256,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
           hint={stage === 'rings' ? 'Adding a ring needs a tap on the photo.' : undefined}
           zoom={zoomed ? ZOOM : 1}
           at={lastTap}
+          onError={() => setBad(true)}
         />
       </main>
       <footer className="actions">

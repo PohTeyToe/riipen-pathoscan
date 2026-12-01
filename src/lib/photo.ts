@@ -3,24 +3,44 @@
 import type { Img } from './synth'
 
 export const MAX_SIDE = 1400
-/** The most pixels of the photo read at once: it is read in strips of full width, never all at once. */
-const STRIP_PX = 1 << 21
+/**
+ * The most pixels of the photo read at once: it is read in strips of full width, never all at once. A strip is
+ * small enough that reading it leaves the page free to draw and take a tap soon after, even on a slow phone.
+ */
+const STRIP_PX = 1 << 18
 /** The longest side of the canvas each strip is drawn on, a piece at a time: well inside every browser's limit. */
 const TILE_SIDE = 4096
+/** How long the strips are read for before the page gets a turn to draw and take taps. */
+const TURN_MS = 40
+
+/** How long a browser may take to decode a photo, or to encode one, before it is taken to have failed. */
+const STUCK_MS = 30_000
+
+/** `p`, or a failure if it hasn't settled in STUCK_MS: a browser can leave a decode or an encode unfinished for good. */
+export const unlessStuck = <T>(p: Promise<T>) =>
+  Promise.race([p, new Promise<never>((_, fail) => setTimeout(() => fail(new Error('The browser never finished')), STUCK_MS))])
+
+export interface Reading {
+  /** Once aborted, the photo is read no further and loadImage throws. */
+  signal?: AbortSignal
+  /** How much of the photo has been read, from 0 to 1, now and then while it is read. */
+  progress?: (done: number) => void
+}
 
 /**
  * Decodes a photo, upright as its orientation tag says, and shrinks it to MAX_SIDE on its long side if it is
  * larger. The browser draws the photo at its own size a tile at a time, a plain copy of its pixels, and shrink
  * averages them down. So the pixels the reader sees depend on the photo and the browser's JPEG decoder, not on
  * how the browser resamples, which differs between Chromium and WebKit. Throws if the browser can't draw it.
+ * Every TURN_MS it lets the page draw and take taps, so the screen moves and Back works while a large photo is read.
  */
-export async function loadImage(src: string | Blob): Promise<Img> {
+export async function loadImage(src: string | Blob, { signal, progress }: Reading = {}): Promise<Img> {
   const url = typeof src === 'string' ? src : URL.createObjectURL(src)
   try {
     const el = new Image()
     el.decoding = 'async'
     el.src = url
-    await el.decode()
+    await unlessStuck(el.decode())
     const [width, height] = [el.naturalWidth, el.naturalHeight]
     const k = Math.min(1, MAX_SIDE / Math.max(width, height))
     const strip = Math.max(1, Math.min(height, TILE_SIDE, Math.floor(STRIP_PX / width)))
@@ -30,9 +50,10 @@ export async function loadImage(src: string | Blob): Promise<Img> {
     canvas.height = strip
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!
     ctx.imageSmoothingEnabled = false // nothing is scaled; this keeps it a copy all the same
-    return shrink(width, height, Math.max(1, Math.round(width * k)), Math.max(1, Math.round(height * k)), (y) => {
+    /** The photo's rows from y on, a strip of them. */
+    const read = (y: number) => {
       const rows = Math.min(strip, height - y)
-      const px = new Uint8ClampedArray(width * rows * 4)
+      const px = width > tile ? new Uint8ClampedArray(width * rows * 4) : undefined
       for (let x = 0; x < width; x += tile) {
         const cols = Math.min(tile, width - x)
         // A canvas the browser can't back draws nothing and reads as transparent, which must never pass for the
@@ -44,10 +65,24 @@ export async function loadImage(src: string | Blob): Promise<Img> {
         // upside down or a quarter turn left (orientations 3, 4, 7 and 8).
         ctx.drawImage(el, -x, -y)
         const part = ctx.getImageData(0, 0, cols, rows).data
+        if (!px) return part // one tile is the whole width
         for (let r = 0; r < rows; r++) px.set(part.subarray(r * cols * 4, (r + 1) * cols * 4), (r * width + x) * 4)
       }
-      return px
-    })
+      return px!
+    }
+    const steps = shrinking(width, height, Math.max(1, Math.round(width * k)), Math.max(1, Math.round(height * k)))
+    let s = steps.next()
+    for (let turn = performance.now(); !s.done; s = steps.next(read(s.value))) {
+      // The page's turn: its next frame drawn, then any tap waiting, such as Back. While the page is hidden it
+      // draws no frames, and the photo waits until it is seen again.
+      if (performance.now() - turn > TURN_MS) {
+        progress?.(s.value / height)
+        await new Promise((next) => requestAnimationFrame(() => setTimeout(next)))
+        turn = performance.now()
+      }
+      signal?.throwIfAborted()
+    }
+    return s.value
   } finally {
     if (typeof src !== 'string') URL.revokeObjectURL(url)
   }
@@ -62,6 +97,14 @@ export async function loadImage(src: string | Blob): Promise<Img> {
  * the result is the same in any browser.
  */
 export function shrink(width: number, height: number, w: number, h: number, read: (y: number) => Uint8ClampedArray): Img {
+  const steps = shrinking(width, height, w, h)
+  let s = steps.next()
+  while (!s.done) s = steps.next(read(s.value))
+  return s.value
+}
+
+/** shrink, a step at a time: it yields the row it needs next and takes those rows, as many whole rows as come. */
+function* shrinking(width: number, height: number, w: number, h: number): Generator<number, Img, Uint8ClampedArray> {
   if (w > width || h > height) throw new RangeError(`shrink can't grow ${width} x ${height} to ${w} x ${h}`)
   // Along an axis of n photo pixels shrunk to m, photo pixel i spans [i m, (i + 1) m) and output pixel o spans
   // [o n, (o + 1) n). As m <= n, a photo pixel lies in one output pixel or across the edge of two: part[i] of
@@ -84,7 +127,7 @@ export function shrink(width: number, height: number, w: number, h: number, read
   const sum = new Float64Array(w * 4)
   let at = 0 // where that output row starts in out
   for (let y = 0; y < height; ) {
-    const px = read(y)
+    const px = yield y
     for (let p = 0; p < px.length; y++) {
       let [r, g, b, a] = [0, 0, 0, 0]
       for (let x = 0, o = 0; x < width; x++, p += 4) {
