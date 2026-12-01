@@ -88,7 +88,7 @@ try {
           const { order, read } = done
           // Each sample's tube as if the finder had missed it, ringed by a tap on its point: the call a placed ring gives.
           const readded = (j: number) => {
-            const missed = reader.fixTap(tubes.filter((_, k) => k !== order[j]), ...pts[j], img.width / taps.PHONE_PX)
+            const missed = reader.fixTap(tubes.filter((_, k) => k !== order[j]), ...pts[j], img.width, img.width / taps.PHONE_PX)
             const again = typeof missed === 'string' ? missed : labelled(missed)
             return typeof again === 'string' ? undefined : again.read.tubes[j].call
           }

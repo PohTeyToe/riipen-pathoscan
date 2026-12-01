@@ -40,10 +40,10 @@ const tube = (x0: number, y0: number, x1: number, y1: number, cx = (x0 + x1) / 2
   cx: cx * p,
   cy: cy * p,
 })
-/** What a tap at (x, y) CSS px means while fixing rings and while labelling: a tube's index, or why none. */
-const means = (tubes: Tube[], x: number, y: number, p = P) => [tubeAt(tubes, x * p, y * p, p, 'fix'), tubeAt(tubes, x * p, y * p, p, 'label')]
+/** What a tap at (x, y) CSS px means while fixing rings and while labelling, on a `w` px photo (360 CSS px wide unless said): a tube's index, or why none. */
+const means = (tubes: Tube[], x: number, y: number, p = P, w = 360 * p) => [tubeAt(tubes, x * p, y * p, w, p, 'fix'), tubeAt(tubes, x * p, y * p, w, p, 'label')]
 /** The tubes after a tap while fixing, at (x, y) CSS px. */
-const fix = (tubes: Tube[], x: number, y: number, p = P) => fixTap(tubes, x * p, y * p, p) as Tube[]
+const fix = (tubes: Tube[], x: number, y: number, p = P) => fixTap(tubes, x * p, y * p, 360 * p, p) as Tube[]
 const rings = (tubes: Tube[]) => tubes.filter((t) => t.ring).length
 
 describe('what a tap means, at both stages (the cases each review round found)', () => {
@@ -54,11 +54,35 @@ describe('what a tap means, at both stages (the cases each review round found)',
     const e = ringShape(tubes[0].region, W)
     for (const y of [100 + 28.55, (e.cy + e.ry) / P + RING_STROKE_PX / 2 - 0.05]) expect(means(tubes, 100, y)).toEqual([0, 0])
   })
+  it.each([360, 390, 430])('1: a tap anywhere on a drawn ring takes it off, never adds one, on a %i px phone', (screen) => {
+    // A tall oval's end, and a small tube whose ring is drawn at a label's size, well past its box plus 5 px.
+    const p = W / screen
+    const tubes = tubesOf([tube(30, 75, 50, 125, 40, 100, p), tube(150, 97, 154, 101, 152, 99, p), ...[250, 330].map((x) => tube(x, 75, x + 20, 125, x + 10, 100, p))])
+    for (const k of [0, 1]) {
+      const e = ringShape(tubes[k].region, W)
+      const line = RING_STROKE_PX / 2
+      const [cx, cy, rx, ry] = [e.cx / p, e.cy / p, e.rx / p, e.ry / p]
+      if (k) expect(rx + line).toBeGreaterThan(2 + 5)
+      // On the line's outer edge at the ends of both axes, and between them: that tube, and its ring comes off.
+      for (const [x, y] of [
+        [cx, cy + ry + line - 0.01],
+        [cx + rx + line - 0.01, cy],
+        [cx + (rx + line - 0.01) * Math.SQRT1_2, cy - (ry + line - 0.01) * Math.SQRT1_2 * (k ? 1 : 0)],
+      ]) {
+        expect([screen, k, x, y, ...means(tubes, x, y, p, W)]).toEqual([screen, k, x, y, k, k])
+        expect(fixTap(tubes, x * p, y * p, W, p)).toEqual(flip(tubes, k))
+      }
+      // Just past the line: a new ring.
+      expect(fixTap(tubes, cx * p, (cy + ry + line + 0.01) * p, W, p)).toHaveLength(tubes.length + 1)
+    }
+    // The tap a review found adding an eleventh ring on a 430 px phone, on the line below the oval.
+    if (screen === 430) expect(fixTap(tubes, 40 * p, 130.2091 * p, W, p)).toEqual(flip(tubes, 0))
+  })
   it('2: a tap on a tube never means the small tube beside it, at either stage', () => {
     const tubes = tubesOf([tube(20, 75, 50, 125, 43, 100), tube(54, 97, 60, 103), ...[130, 210, 290].map((x) => tube(x - 3, 97, x + 3, 103))])
     expect(means(tubes, 49.8, 103)).toEqual([0, 0])
     expect(fix(tubes, 49.8, 103)).toEqual(flip(tubes, 0))
-    expect(labelTap(tubes, [], 49.8 * P, 103 * P, P)).toEqual([0])
+    expect(labelTap(tubes, [], 49.8 * P, 103 * P, W, P)).toEqual([0])
   })
   it('3: a ring taken off a tube in a close pair comes back on the same tube, and no other ring changes', () => {
     // Ten liquids 12 px across on a 1400 px photo, the first two 23 px apart.
@@ -70,9 +94,9 @@ describe('what a tap means, at both stages (the cases each review round found)',
     const tubes = tubesOf(findRings(img))
     expect(tubes).toHaveLength(10)
     const px = img.width / 360
-    const off = fixTap(tubes, 123, 294, px) as Tube[]
+    const off = fixTap(tubes, 123, 294, img.width, px) as Tube[]
     expect(off).toEqual(flip(tubes, 1))
-    expect(fixTap(off, 123, 294, px)).toEqual(tubes)
+    expect(fixTap(off, 123, 294, img.width, px)).toEqual(tubes)
   })
   it("4: a tube's ring put back keeps the tube's own box, so a tap anywhere on it means that tube", () => {
     // Two rows of five; the first tube's ring off, back on with a tap near its top, off with a tap near its bottom.
@@ -85,7 +109,7 @@ describe('what a tap means, at both stages (the cases each review round found)',
       [(r.x0 + r.x1) / 2, r.y0 + 2 * px],
       [(r.x0 + r.x1) / 2, r.y1 - 2 * px],
     ]
-    const after = taps.reduce<Tube[][]>((all, [x, y]) => [...all, fixTap(all[all.length - 1], x, y, px) as Tube[]], [tubes])
+    const after = taps.reduce<Tube[][]>((all, [x, y]) => [...all, fixTap(all[all.length - 1], x, y, img.width, px) as Tube[]], [tubes])
     expect(after.map(rings)).toEqual([10, 9, 10, 9])
     expect(after[2]).toEqual(tubes)
     expect(after[3]).toEqual(flip(tubes, 0))
@@ -100,7 +124,7 @@ describe('what a tap means, at both stages (the cases each review round found)',
     const p = w / 360
     const tubes = tubesOf([tube(20, 75, 50, 125, 43, 100, p), tube(54, 97, 60, 103, 57, 100, p), ...[130, 210, 290].map((x) => tube(x - 3, 97, x + 3, 103, x, 100, p))])
     expect(means(tubes, 52, 100, p)).toEqual(['between', 'between'])
-    expect(fixTap(tubes, 52 * p, 100 * p, p)).toBe('between')
+    expect(fixTap(tubes, 52 * p, 100 * p, w, p)).toBe('between')
     // Within a slip of halfway, still neither; past it, the nearer tube.
     expect(means(tubes, 52.9, 100, p)).toEqual(['between', 'between'])
     expect(means(tubes, 51.1, 100, p)).toEqual(['between', 'between'])
@@ -123,13 +147,15 @@ describe('what a tap means, at both stages (the cases each review round found)',
         [r.x1 + 2 * px, (r.y0 + r.y1) / 2],
         [(r.x0 + r.x1) / 2, r.y0 - 2 * px],
       ])
-        expect([k, tubeAt(tubes, x, y, px, 'fix'), tubeAt(tubes, x, y, px, 'label')]).toEqual([k, k, k])
+        expect([k, tubeAt(tubes, x, y, img.width, px, 'fix'), tubeAt(tubes, x, y, img.width, px, 'label')]).toEqual([k, k, k])
     })
   })
-  it('11: while labelling, a tap up to 22 px off a lone tube means it; farther, nothing', () => {
+  it('11: while labelling, a tap up to 8 px past a lone tube\'s ring means it; farther, nothing', () => {
     const tubes = tubesOf([tube(20, 85, 32, 115), tube(170, 85, 182, 115), tube(320, 85, 332, 115)])
-    for (const d of [18, 19.5, 21, 21.9]) expect([d, ...means(tubes, 182 + d, 100)]).toEqual([d, 'far', 1])
-    for (const d of [22.1, 25]) expect([d, ...means(tubes, 182 + d, 100)]).toEqual([d, 'far', 'far'])
+    const e = ringShape(tubes[1].region, W)
+    const edge = (e.cx + e.rx) / P + RING_STROKE_PX / 2
+    for (const d of [0.1, 4, 7.9]) expect([d, ...means(tubes, edge + d, 100)]).toEqual([d, 'far', 1])
+    for (const d of [8.1, 20]) expect([d, ...means(tubes, edge + d, 100)]).toEqual([d, 'far', 'far'])
   })
 })
 
@@ -139,7 +165,7 @@ describe('fixing rings by taps', () => {
 
   it('takes off the ring a tap is on or beside, and puts it back with a tap there, changing no other ring', () => {
     const tubes = row([20, 54, 88, 122])
-    for (const x of [54, 54 + 9 + 4.9]) {
+    for (const x of [54, 54 + 9 + 4.7]) {
       const off = fix(tubes, x, 100)
       expect(off).toEqual(flip(tubes, 1))
       expect(off.every((t, k) => k === 1 || t === tubes[k])).toBe(true)
@@ -164,10 +190,36 @@ describe('fixing rings by taps', () => {
     expect(out[3].region.r! / P).toBeCloseTo(10)
     expect(fix(out, 181, 79)).toEqual(tubes)
   })
+  it('4: rings apart two tubes the finder found as one box, as a coloured bridge between them makes', () => {
+    // A band of the third tube's colour 10 px tall from its middle to the fourth's.
+    const { img, tubes: pts } = photograph(makeRun(0), 'row')
+    const [a, b] = [pts[2], pts[3]].map((p) => p.map(Math.round))
+    const o = (a[1] * img.width + a[0]) * 4
+    for (let x = a[0]; x <= b[0]; x++) for (let y = a[1] - 5; y < a[1] + 5; y++) img.data.set(img.data.slice(o, o + 4), (y * img.width + x) * 4)
+    const px = img.width / 360
+    let tubes = tubesOf(findRings(img))
+    expect(tubes.map((t) => t.keep).filter((k) => !k)).toHaveLength(1)
+    const r = tubes.find((t) => !t.keep)!.region
+    expect([pts[2], pts[3]].every(([x]) => r.x0 <= x && x <= r.x1)).toBe(true)
+    // Off with a tap on its middle, for good; then a tap on each tube rings it.
+    const counts = [rings(tubes)]
+    for (const [x, y] of [[(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2], pts[2], pts[3]]) {
+      tubes = fixTap(tubes, x, y, img.width, px) as Tube[]
+      counts.push(rings(tubes))
+    }
+    expect(counts).toEqual([9, 8, 9, 10])
+    expect([2, 3].map((i) => tubeAt(tubes, ...pts[i], img.width, px, 'label'))).toEqual([8, 9])
+  })
+  it('takes a box as one tube unless it is twice as wide as the usual box, and any box as one with under three', () => {
+    const boxes = (ws: number[]) => tubesOf(ws.map((w, i) => tube(40 * i, 80, 40 * i + w, 120))).map((t) => t.keep)
+    expect(boxes([10, 10, 19.9, 10, 4])).toEqual([true, true, true, true, true])
+    expect(boxes([10, 10, 20, 10, 4])).toEqual([true, true, false, true, true])
+    expect(boxes([10, 30])).toEqual([true, true])
+  })
   it('does nothing on a tap on two tubes, and says so', () => {
     const tubes = tubesOf([tube(20, 60, 60, 100), tube(50, 80, 90, 120), tube(200, 60, 240, 100)])
-    expect(fixTap(tubes, 55 * P, 90 * P, P)).toBe('two')
-    expect(labelTap(tubes, [], 55 * P, 90 * P, P)).toBe('two')
+    expect(fixTap(tubes, 55 * P, 90 * P, W, P)).toBe('two')
+    expect(labelTap(tubes, [], 55 * P, 90 * P, W, P)).toBe('two')
   })
   it('takes off every ring the finder draws on a synthetic photo with a tap on its middle', () => {
     for (const layout of ['row', '2x5', 'tilted', 'small'] as const)
@@ -176,7 +228,7 @@ describe('fixing rings by taps', () => {
         const tubes = tubesOf(findRings(img))
         expect(tubes.length).toBeGreaterThan(0)
         tubes.forEach(({ region: r }, k) => {
-          expect([layout, seed, k, fixTap(tubes, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, img.width / 360)]).toEqual([layout, seed, k, flip(tubes, k)])
+          expect([layout, seed, k, fixTap(tubes, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, img.width, img.width / 360)]).toEqual([layout, seed, k, flip(tubes, k)])
         })
       }
   })
@@ -185,9 +237,9 @@ describe('fixing rings by taps', () => {
 describe('labelling taps', () => {
   it('labels nothing on a tube whose ring was taken off, or nearer it than any ring', () => {
     const tubes = flip(tubesOf([tube(20, 80, 38, 120), tube(54, 80, 72, 120), tube(120, 80, 138, 120)]), 1)
-    expect(labelTap(tubes, [], 63 * P, 100 * P, P)).toBe('off')
-    expect(labelTap(tubes, [], 48 * P, 100 * P, P)).toBe('off')
-    expect(labelTap(tubes, [], 44 * P, 100 * P, P)).toEqual([0])
+    expect(labelTap(tubes, [], 63 * P, 100 * P, W, P)).toBe('off')
+    expect(labelTap(tubes, [], 48 * P, 100 * P, W, P)).toBe('off')
+    expect(labelTap(tubes, [], 43 * P, 100 * P, W, P)).toEqual([0])
   })
   it('labels a tube on a tap nearer it than a fleck taken off a pixel beyond, and nothing on a tap nearer the fleck', () => {
     // A fleck 2 px wide, 1 px from the tube, taken off while fixing: it takes no label, and leaves the tube's.
@@ -198,8 +250,8 @@ describe('labelling taps', () => {
       [99.5, 86],
       [113.4, 86],
     ])
-      expect(labelTap(tubes, [], x * P, y * P, P)).toEqual([0])
-    expect(labelTap(tubes, [], 113.6 * P, 86 * P, P)).toBe('off')
+      expect(labelTap(tubes, [], x * P, y * P, W, P)).toEqual([0])
+    expect(labelTap(tubes, [], 113.6 * P, 86 * P, W, P)).toBe('off')
   })
 })
 
@@ -220,7 +272,7 @@ describe('the photo path on a synthetic run', () => {
   // The grower taps the tubes in label order; makeRun lays them out as +, −, then samples 1 to 8.
   const read = (photo: Img, flip: boolean) => {
     const tubes = tubesOf(findRings(photo))
-    const order = spec.tubes.reduce<number[]>((o, _, i) => labelTap(tubes, o, ...at(i, flip), px) as number[], [])
+    const order = spec.tubes.reduce<number[]>((o, _, i) => labelTap(tubes, o, ...at(i, flip), photo.width, px) as number[], [])
     const r = readTubes(photo, order.map((k) => tubes[k].region), ROLES)
     return { tubes, order, calls: r.tubes.map((t) => t.call), status: r.status }
   }
@@ -238,11 +290,11 @@ describe('the photo path on a synthetic run', () => {
       const p = photo.width / 360
       const tubes = tubesOf(findRings(photo))
       const centre = (i: number) => [liquidCentre(run, i).x, liquidCentre(run, i).y] as [number, number]
-      const calls = (ts: Tube[]) => readTubes(photo, run.tubes.map((_, i) => ts[tubeAt(ts, ...centre(i), p, 'label') as number].region), ROLES).tubes.map((t) => t.call)
+      const calls = (ts: Tube[]) => readTubes(photo, run.tubes.map((_, i) => ts[tubeAt(ts, ...centre(i), photo.width, p, 'label') as number].region), ROLES).tubes.map((t) => t.call)
       const found = calls(tubes)
       for (let i = 2; i < 10; i++) {
-        const missed = tubes.filter((_, k) => k !== tubeAt(tubes, ...centre(i), p, 'label'))
-        const added = fixTap(missed, ...centre(i), p) as Tube[]
+        const missed = tubes.filter((_, k) => k !== tubeAt(tubes, ...centre(i), photo.width, p, 'label'))
+        const added = fixTap(missed, ...centre(i), photo.width, p) as Tube[]
         expect(added[9].region.r).toBeDefined()
         expect([seed, i, calls(added)[i]]).toEqual([seed, i, found[i]])
       }

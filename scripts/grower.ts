@@ -20,19 +20,24 @@ export const FINGER_PX = 2
 export function grower(reader: Reader, width: number) {
   const px = width / PHONE_PX
   /** What a tap at p does while fixing: `-k` takes tube k's ring off, `+k` puts it back, `+` adds a ring, else why nothing. */
-  const fixes = (tubes: Tube[]) => ([x, y]: Point) => {
-    const after = reader.fixTap(tubes, x, y, px)
+  const fixes = (tubes: Tube[], [x, y]: Point) => {
+    const after = reader.fixTap(tubes, x, y, width, px)
     if (typeof after === 'string') return after
     const k = tubes.findIndex((t) => !after.includes(t))
     return k < 0 ? '+' : `${tubes[k].ring ? '-' : '+'}${k}`
   }
-  /** What a tap at p does while labelling, given the labels so far: the labels after it, or why nothing. */
-  const labels = (tubes: Tube[], order: number[]) => ([x, y]: Point) => String(reader.labelTap(tubes, order, x, y, px))
-  /** True when a tap anywhere within FINGER_PX of p, at p and 16 points round it at half and at the full distance, does `want`. */
-  const steady = (does: (p: Point) => string, want: string, [x, y]: Point) =>
-    [0, FINGER_PX / 2, FINGER_PX].every((r) =>
-      Array.from({ length: r ? 16 : 1 }, (_, k) => (k * Math.PI) / 8).every((a) => does([x + r * px * Math.cos(a), y + r * px * Math.sin(a)]) === want),
-    )
+  /**
+   * Whether every tap within FINGER_PX of p means what a tap at p means (reader.tubeAt): taps on its rim, 64
+   * round it, and on a grid an eighth of the finger apart inside it, so a spot a slip would change fails.
+   */
+  const sure = (tubes: Tube[], [x, y]: Point, stage: 'fix' | 'label') => {
+    const [f, n] = [FINGER_PX * px, 8]
+    const at = (q: Point) => reader.tubeAt(tubes, ...q, width, px, stage)
+    const rim = Array.from({ length: 64 }, (_, a): Point => [x + f * Math.cos((a * Math.PI) / 32), y + f * Math.sin((a * Math.PI) / 32)])
+    const grid = Array.from({ length: (2 * n + 1) ** 2 }, (_, a): Point => [x + ((a % (2 * n + 1)) - n) * (f / n), y + (Math.floor(a / (2 * n + 1)) - n) * (f / n)])
+    const k = at([x, y])
+    return [...rim, ...grid].every((q) => Math.hypot(q[0] - x, q[1] - y) > f + 1e-9 || at(q) === k)
+  }
   /** The ring tube k has as the screen draws it, line included: where a grower looks for a spot to tap it. */
   const drawn = (k: Region): Region => {
     const e = reader.ringShape(k, width)
@@ -47,19 +52,19 @@ export function grower(reader: Reader, width: number) {
    */
   const seen = (tubes: Tube[], pts: Point[]) => {
     const on = pts.map((p) => {
-      const k = reader.tubeAt(tubes, ...p, px, 'fix')
+      const k = reader.tubeAt(tubes, ...p, width, px, 'fix')
       return typeof k === 'number' && tubes[k].ring ? k : -1
     })
-    const labelled = (p: Point) => String(reader.tubeAt(tubes, ...p, px, 'label'))
     return pts.map((p, j) => {
       if (on[j] >= 0) return on[j]
-      const k = reader.tubeAt(tubes, ...p, px, 'label')
-      return typeof k === 'number' && !on.includes(k) && steady(labelled, String(k), p) ? k : -1
+      const k = reader.tubeAt(tubes, ...p, width, px, 'label')
+      return typeof k === 'number' && !on.includes(k) && sure(tubes, p, 'label') ? k : -1
     })
   }
   /** Tube k's ring as the screen numbers it: its place among the rings, from 1. */
   const ringNo = (tubes: Tube[], k: number) => tubes.slice(0, k).filter((t) => t.ring).length + 1
   return {
+    sure,
     seen,
     ringNo,
     /**
@@ -84,19 +89,19 @@ export function grower(reader: Reader, width: number) {
             const spots: Point[] = [aim]
             for (let x = area.x0; x <= area.x1; x += px) for (let y = area.y0; y <= area.y1; y += px) spots.push([x, y])
             const far = (p: Point) => Math.hypot(p[0] - aim[0], p[1] - aim[1])
-            return spots.sort((a, b) => far(a) - far(b)).find((p) => steady(fixes(tubes), `-${k}`, p)) ?? null
+            return spots.sort((a, b) => far(a) - far(b)).find((p) => fixes(tubes, p) === `-${k}` && sure(tubes, p, 'fix')) ?? null
           }, null)
           if (!tap) return { error: `no finger-sized spot takes off ring ${bad.map((k) => ringNo(tubes, k)).join(' or ')}`, removed, added }
-          tubes = reader.fixTap(tubes, ...tap, px) as Tube[]
+          tubes = reader.fixTap(tubes, ...tap, width, px) as Tube[]
           removed++
           continue
         }
         const missed = own.indexOf(-1)
         if (missed < 0) return { tubes, removed, added }
-        const does = fixes(tubes)(pts[missed])
-        if (!does.startsWith('+') || !steady(fixes(tubes), does, pts[missed]))
+        const does = fixes(tubes, pts[missed])
+        if (!does.startsWith('+') || !sure(tubes, pts[missed], 'fix'))
           return { error: `no finger-sized tap on tube ${missed + 1} rings it (a tap there: ${does})`, removed, added }
-        tubes = reader.fixTap(tubes, ...pts[missed], px) as Tube[]
+        tubes = reader.fixTap(tubes, ...pts[missed], width, px) as Tube[]
         added++
       }
       return { error: 'taps did not give one ring per tube', removed, added }
@@ -111,8 +116,8 @@ export function grower(reader: Reader, width: number) {
       if (own.includes(-1)) return `tube ${own.indexOf(-1) + 1} has no ring`
       let order: number[] = []
       for (const [j, p] of pts.entries()) {
-        const next = reader.labelTap(tubes, order, ...p, px)
-        if (typeof next === 'string' || !steady(labels(tubes, order), String(next), p)) return `no finger-sized tap on tube ${j + 1} labels it`
+        const next = reader.labelTap(tubes, order, ...p, width, px)
+        if (typeof next === 'string' || !sure(tubes, p, 'label')) return `no finger-sized tap on tube ${j + 1} labels it`
         order = next
       }
       return order.length === tubes.filter((t) => t.ring).length && own.every((k, j) => order[j] === k) ? order : 'taps did not give one ring per tube'

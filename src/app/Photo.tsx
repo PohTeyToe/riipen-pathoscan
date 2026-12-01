@@ -103,7 +103,8 @@ export function Photo({ run, assay, act, back, error }: Props) {
   }
   /** A tap on the photo: one rule (reader.tubeAt) says which tube it means at both stages, or why none. */
   const tap = (x: number, y: number, px: number) => {
-    const out = stage === 'rings' ? fixTap(tubes, x, y, px) : labelTap(tubes, order, x, y, px)
+    const w = shot!.img.width
+    const out = stage === 'rings' ? fixTap(tubes, x, y, w, px) : labelTap(tubes, order, x, y, w, px)
     setMiss(typeof out === 'string' ? out : undefined)
     if (typeof out === 'string') return
     if (stage === 'rings') setTubes(out as Tube[])

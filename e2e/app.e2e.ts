@@ -1404,6 +1404,34 @@ test("4: a tube's ring put back keeps its own box from the saved photo, so a tap
   expect(await ellipses(page)).toEqual(all.slice(1))
 })
 
+test('4: two tubes the finder found as one box, as a coloured bridge between them makes, are ringed apart by a tap on each', async ({ page }) => {
+  await page.goto('/app.html')
+  await toPhoto(page, 'Bridged tubes')
+  // A band of the third tube's colour 10 px tall from its middle to the fourth's.
+  const photo = syntheticPhoto('row', {
+    edit: (img, tubes) => {
+      const [a, b] = [tubes[2], tubes[3]].map((p) => p.map(Math.round))
+      const o = (a[1] * img.width + a[0]) * 4
+      for (let x = a[0]; x <= b[0]; x++) for (let y = a[1] - 5; y < a[1] + 5; y++) img.data.set(img.data.slice(o, o + 4), (y * img.width + x) * 4)
+    },
+  })
+  await page.locator('input[type=file]').setInputFiles(photo.file)
+  const count = (n: number) => expect(page.getByRole('heading', { name: n === 10 ? '10 tubes' : `${n} of 10 tubes`, exact: true })).toBeVisible()
+  await count(9)
+  const size = await photoSize(page)
+  const k = size[0] / photo.size[0]
+  const [p, q] = [photo.tubes[2], photo.tubes[3]].map(([x, y]) => [x * k, y * k] as Pt)
+  // The box over both comes off with a tap between them, then a tap on each tube rings it.
+  await tapPhoto(page, size, [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2])
+  await count(8)
+  await tapPhoto(page, size, p)
+  await count(9)
+  await tapPhoto(page, size, q)
+  await count(10)
+  await label(page, photo)
+  await expect(page.getByRole('heading', { name: /of 8 positive$/ })).toBeVisible()
+})
+
 for (const width of [360, 430])
   test(`7: on a ${width} px phone, a tap 2 px beside each tube of two rows labels that tube, and the run reads`, async ({ page }) => {
     const { size, boxes, px, tubes } = await twoRows(page, width)

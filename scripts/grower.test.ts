@@ -69,4 +69,25 @@ describe("the grower's finger: every tap does the same within 2 CSS px of where 
     const fixed = grower(reader, W).fixRings(found, [...pts, at(49, 100)])
     expect(fixed).toEqual({ error: 'no finger-sized tap on tube 4 rings it (a tap there: +)', removed: 0, added: 0 })
   })
+  it('refuses an aim 2 px from a spot that means neither tube, and passes only aims a dense check of the finger passes', () => {
+    // A tube 20 px wide and a fleck 1 px wide 4.65 px from it, and a tube far off. A tap at (101.46, 100.39) means
+    // neither, and is 1.999 px from an aim on the tube.
+    const tubes = reader.tubesOf([box(80, 90, 100, 110), box(104.6504, 101.711, 105.6504, 102.711), box(300, 90, 320, 110)])
+    const { sure } = grower(reader, W)
+    const means = (x: number, y: number, stage: 'fix' | 'label') => reader.tubeAt(tubes, x * P, y * P, W, P, stage)
+    expect(means(101.46059, 100.38999, 'fix')).toBe('between')
+    expect(sure(tubes, at(99.5, 100), 'fix')).toBe(false)
+    expect(sure(tubes, at(106.4504, 102.211), 'fix')).toBe(true)
+    // Every point within 2 px, on a grid a twentieth of a px apart and 360 on the rim, means what the aim does.
+    const dense = (x: number, y: number, stage: 'fix' | 'label') => {
+      const k = means(x, y, stage)
+      for (let a = 0; a < 360; a++) if (means(x + 2 * Math.cos((a * Math.PI) / 180), y + 2 * Math.sin((a * Math.PI) / 180), stage) !== k) return false
+      for (let i = -40; i <= 40; i++) for (let j = -40; j <= 40; j++) if (i * i + j * j <= 1600 && means(x + i / 20, y + j / 20, stage) !== k) return false
+      return true
+    }
+    const passed: string[] = []
+    for (const stage of ['fix', 'label'] as const)
+      for (let x = 92; x <= 112; x++) for (let y = 94; y <= 110; y++) if (sure(tubes, at(x, y), stage) && !dense(x, y, stage)) passed.push(`${stage} (${x}, ${y})`)
+    expect(passed).toEqual([])
+  }, 60_000)
 })
