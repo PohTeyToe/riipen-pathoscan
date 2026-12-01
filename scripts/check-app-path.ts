@@ -79,17 +79,19 @@ try {
           if ('error' in fixed) return { error: fixed.error, found: found.length, removed: fixed.removed, added: fixed.added }
           const { tubes, removed, added } = fixed
           // Labelled and read as Continue reads them: the rings in label order, the roles from that order.
-          const labelled = (ts: typeof tubes) => {
-            const order = label(ts, pts, found)
+          const labelled = (ts: typeof tubes, seen = found) => {
+            const order = label(ts, pts, seen)
             return typeof order === 'string' ? order : { order, read: reader.readTubes(img, order.map((k) => ts[k]), reader.ROLES.slice(0, order.length)) }
           }
           const done = labelled(tubes)
           if (typeof done === 'string') return { error: done, found: found.length, removed, added }
           const { order, read } = done
-          // Each sample's tube as if the finder had missed it, ringed by a tap on its point: the call a placed ring gives.
+          // Each sample's tube as if the finder had missed it, so with no box for it, ringed by a tap on its point:
+          // the call a placed ring gives.
           const readded = (j: number) => {
-            const missed = reader.fixTap(tubes.filter((_, k) => k !== order[j]), found, ...pts[j], img.width, img.width / taps.PHONE_PX)
-            const again = typeof missed === 'string' ? missed : labelled(missed)
+            const seen = found.filter((f) => f !== tubes[order[j]])
+            const missed = reader.fixTap(tubes.filter((_, k) => k !== order[j]), seen, ...pts[j], img.width, img.width / taps.PHONE_PX)
+            const again = typeof missed === 'string' ? missed : labelled(missed, seen)
             return typeof again === 'string' ? undefined : again.read.tubes[j].call
           }
           let overlay: string | undefined
