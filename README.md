@@ -181,7 +181,7 @@ Unit tests sit next to the code they test (`*.test.ts`), plus `src/page.test.ts`
 ## Known limits
 
 - Two tap faults on the Photo screen. While labelling, a tap on the far end of a tall ring does nothing. When two tubes sit very close on screen, a tap on one can label its neighbour, which can swap a control. A redesign of the tap handling is under way.
-- On an iPhone SE in Safari (about 375 by 548), six guide steps are taller than the screen and scroll down. Done stays pinned in view. Every step fits on bigger iPhones.
+- A guide step taller than the screen scrolls on its own above its buttons, which never cover it. In the end-to-end tests every step fits with no scrolling at 375 and 390 wide, at each 20 px of height from 660 to 940, and at 375 by 667, 390 by 664, 360 by 740 and 430 by 932. Shorter screens, a phone on its side and larger text scroll some steps: at 375 by 540, a little shorter than an SE in Safari, eight of the nine. These sizes are browsers on Windows set up as phones, not real phones.
 - Chromium and WebKit shrink the photo differently, so a tube near the 20% cutoff can be held in one browser and negative in the other. See [weakness 5 in the method notes](docs/method-notes.md#10-known-weaknesses-and-what-would-fix-each).
 - The reader's own weaknesses, each with what would fix it, are in the method notes: a positive whose colour barely changed can be called negative, a weak control still sets the scale, an acidic extract can turn a negative orange, clipping a phone tone-maps can hide, a very warm light (about 1,800 K) can make confident wrong calls, and many tubes are held.
 - Clearing the browser's data deletes every run. There is no backup and no sync.
@@ -189,7 +189,7 @@ Unit tests sit next to the code they test (`*.test.ts`), plus `src/page.test.ts`
 ## What is not validated
 
 - No canola call has been scored against anyone's reading. PathoScan's marks on its photos are needed for that.
-- Nothing has run on a real phone: not the camera, the phone's own photo processing, the share sheet or the home-screen install. Safari itself, Firefox and Samsung Internet are untested. The end-to-end tests run in desktop Chromium and WebKit on Windows, set up as phones. Whether Safari on an iPhone sizes the screen the way the short-screen layout assumes is unchecked.
+- Nothing has run on a real phone: not the camera, the phone's own photo processing, the share sheet or the home-screen install. Safari itself, Firefox and Samsung Internet are untested. The end-to-end tests run in desktop Chromium and WebKit on Windows, set up as phones. Whether Safari on a real iPhone leaves the page the heights these tests use is unchecked.
 - Two guide instructions are provisional: how to pick the eight field samples (step 1) and the 5-minute cooling time (step 9).
 - The curve and cutoffs come from synthetic runs. See [section 9 of the method notes](docs/method-notes.md#9-how-the-model-was-fit-and-what-that-means-for-trust).
 
