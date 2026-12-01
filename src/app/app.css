@@ -144,18 +144,22 @@ h1 {
 .timer.up {
   font-size: 3rem;
 }
-/* A short screen: an iPhone in Safari, whose bars leave 650 to 680 px of its height. Less space between things
-   and smaller timer digits keep a timer step's picture, timer and note in one screen with Done, where the
-   picture alone can't shrink enough. Taller phones keep the layout above. */
-@media (max-height: 700px) {
-  .body {
-    gap: 12px;
-    padding-block: 16px;
-  }
-  .timer {
-    margin-top: 0;
-    font-size: clamp(4rem, 22vw, 6rem);
-  }
+/* A guide step is one screen tall, its actions at the bottom. The picture shrinks to make room, down to its
+   6rem, and past that the step scrolls on its own above the actions, so nothing is ever under them. */
+.guide {
+  height: 100dvh;
+}
+.guide .body {
+  min-height: 0;
+  overflow-y: auto;
+  /* Less space between things on a shorter screen, so the timer steps fit an iPhone in Safari, whose bars leave it
+     650 to 680 px: from 740 px tall down to 660, the gaps go from 20 to 12 px, the padding from 28 to 16 and the
+     timer's top margin from 8 to 0, in step with the height. Taller screens keep the spacing above. */
+  gap: clamp(12px, 10dvh - 54px, 20px);
+  padding-block: clamp(16px, 15dvh - 83px, 28px);
+}
+.guide .timer {
+  margin-top: clamp(0px, 10dvh - 66px, 8px);
 }
 
 /* Bottom actions: one primary, at the thumb */

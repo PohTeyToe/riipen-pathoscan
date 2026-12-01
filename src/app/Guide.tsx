@@ -67,7 +67,7 @@ export function Guide({ id }: { id: string }) {
   const step = assay.steps[i]
 
   return (
-    <div className="screen">
+    <div className="screen guide">
       <Bar field={run.field} step={`Step ${i + 1} of ${assay.steps.length}`} />
       <StepView
         key={step.id}
