@@ -1675,6 +1675,242 @@ test('8: a tap that does nothing says why in a plain sentence read out to screen
   await expect(note).toHaveText('')
 })
 
+/** The Zoom in button, and the photo's box while zoomed in. */
+const zoomButton = (page: Page) => page.getByRole('button', { name: 'Zoom in' })
+const zoomedBox = (page: Page) => page.getByRole('group', { name: 'Photo, zoomed in' })
+
+/**
+ * A wide shot: ten liquids 9 x 14 CSS px, 5 px apart, small on a 390 px phone. `slip` taps a finger's slip off
+ * tube k toward its neighbour, `d` CSS px on screen from its box, at the zoom on screen now. A click lands on a
+ * whole CSS px, so it lands on the one at or just short of that point, on the tube's side.
+ */
+async function wideShot(page: Page, field: string) {
+  await onPhone(page, field, drawnPhoto(Array.from({ length: 10 }, (_, i) => ({ x: 60 + 14 * i, y: 100, w: 9, h: 14 }))))
+  await count(page, 10)
+  const [size, boxes] = [await photoSize(page), await foundBoxes(page)]
+  const slip = async (k: number, d: number) => {
+    const b = boxes[k]
+    const point = async () => {
+      const svg = (await page.locator('.shot svg').boundingBox())!
+      const s = svg.width / size[0]
+      return [svg.x + (k ? b.x0 * s - d : b.x1 * s + d), svg.y + b.cy * s]
+    }
+    // Zoomed in, the photo's box is first scrolled to put that point in its middle.
+    const [shot, [x, y]] = [page.locator('.shot'), await point()]
+    const view = (await shot.boundingBox())!
+    await shot.evaluate((el, [dx, dy]) => el.scrollBy(dx, dy), [x - view.x - view.width / 2, y - view.y - view.height / 2])
+    const [sx, sy] = await point()
+    await page.mouse.click(k ? Math.ceil(sx) : Math.floor(sx), Math.round(sy))
+  }
+  /** Half a CSS px past the middle of the gap between tube k and its neighbour on screen at fit: a slip lands within half a px of the middle. */
+  const fitSlip = (k: number) => (k ? boxes[k].x0 - boxes[k - 1].x1 : boxes[1].x0 - boxes[0].x1) / (2 * (size[0] / 390)) + 0.5
+  return { slip, fitSlip }
+}
+
+test('a wide shot of small tubes: at fit a slip toward a neighbour is refused and says to zoom in, and zoomed in the same slip on screen takes a ring off and labels every tube', async ({ page }) => {
+  const { slip, fitSlip } = await wideShot(page, 'Wide shot')
+  const note = page.getByRole('status')
+  const zoom = zoomButton(page)
+  await expect(zoom).toHaveAttribute('aria-pressed', 'false')
+  // At fit, a tap that slips toward the neighbour is as near it, give or take a slip: nothing, and Zoom in is offered.
+  await slip(5, fitSlip(5))
+  await expect(note).toHaveText('That tap was between two rings. Zoom in and tap the middle of one.')
+  await count(page, 10)
+  await zoom.click()
+  await expect(zoom).toHaveAttribute('aria-pressed', 'true')
+  await expect(note).toHaveText('That tap was between two rings. Tap the middle of one.')
+  // Zoomed in, the same slip on screen is half as far on the photo: it takes that tube's ring off.
+  await slip(5, fitSlip(5))
+  await count(page, 9)
+  await expect(note).toHaveText('')
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await count(page, 10)
+  // Labelling: at fit each slip is refused; zoomed in, each labels its own tube, in order.
+  await zoom.click()
+  await expect(zoom).toHaveAttribute('aria-pressed', 'false')
+  await page.getByRole('button', { name: 'Continue' }).click()
+  for (const k of [0, 4, 9]) {
+    await slip(k, fitSlip(k))
+    await expect(note).toHaveText('That tap was between two rings. Zoom in and tap the middle of one.')
+  }
+  await expect(page.getByRole('heading', { name: '0 of 10 labelled', exact: true })).toBeVisible()
+  await zoom.click()
+  for (let k = 0; k < 10; k++) {
+    await slip(k, fitSlip(k))
+    await expect(page.getByRole('heading', { name: `${k + 1} of 10 labelled`, exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: `Ring ${k + 1}, labelled ${['+', '−', '1', '2', '3', '4', '5', '6', '7', '8'][k]}: tap to undo` })).toBeAttached()
+  }
+  await page.getByRole('button', { name: 'Continue' }).click()
+  // The drawn liquids are too bright to read, so the run fails, but with each ring labelled in the order tapped.
+  await expect(page.getByRole('heading', { name: 'Photo not read', exact: true })).toBeVisible()
+  await expect(page.getByRole('img', { name: '10 rings' })).toHaveText(/^\+\s*−\s*1\?\s*2\?\s*3\?\s*4\?\s*5\?\s*6\?\s*7\?\s*8\?$/)
+})
+
+test('zoom stays through Undo, Continue and Back, and a retaken photo opens at fit', async ({ page }) => {
+  const { slip } = await wideShot(page, 'Zoom state')
+  const zoom = zoomButton(page)
+  const zoomed = (on: boolean) => expect(zoom).toHaveAttribute('aria-pressed', String(on))
+  await zoom.click()
+  await zoomed(true)
+  await expect(zoomedBox(page)).toBeVisible()
+  await slip(3, 0.5)
+  await count(page, 9)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await count(page, 10)
+  await zoomed(true)
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: '0 of 10 labelled', exact: true })).toBeVisible()
+  await zoomed(true)
+  await page.getByRole('button', { name: 'Back' }).click()
+  await count(page, 10)
+  await zoomed(true)
+  await arm(page)
+  await page.locator('input[type=file]').setInputFiles(syntheticPhoto().file)
+  await expect(page.locator('.shot ellipse')).toHaveCount(10)
+  await zoomed(false)
+  await expect(zoomedBox(page)).toHaveCount(0)
+})
+
+/** Where the heading, the line under it with Zoom in, the actions, the status line and each ring are on screen, and the photo's rings in photo pixels. */
+const screenNow = async (page: Page) => ({
+  rings: await ellipses(page),
+  heading: await page.locator('main h1').textContent(),
+  status: await page.getByRole('status').textContent(),
+  places: await page.evaluate(() => ['main h1', '.tools', '.actions'].map((s) => document.querySelector(s)!.getBoundingClientRect().toJSON())),
+})
+const scrolled = (box: Locator) => box.evaluate((el) => [el.scrollLeft, el.scrollTop])
+
+test('scrolling the zoomed photo, by touch, the wheel or keys, rings, unrings and labels nothing, and moves nothing else on the screen', async ({ page }) => {
+  await page.goto('/app.html')
+  await toPhoto(page, 'Scroll')
+  await page.setViewportSize({ width: 390, height: 664 })
+  const photo = syntheticPhoto('2x5')
+  await page.locator('input[type=file]').setInputFiles(photo.file)
+  await count(page, 10)
+  const size = await photoSize(page)
+  const k = size[0] / photo.size[0]
+  await zoomButton(page).click()
+  const box = zoomedBox(page)
+  for (const stage of ['rings', 'label']) {
+    if (stage === 'label') {
+      await page.getByRole('button', { name: 'Continue' }).click()
+      // WebKit here, zoomed in or not, can lose its place in the Tab order when the button it was on turns
+      // disabled: a tap on the heading gives it one.
+      await page.getByRole('heading', { name: '0 of 10 labelled', exact: true }).click()
+    }
+    const before = await screenNow(page)
+    // A finger's drag that starts on a tube, each way, in Chromium as the phone's own touch input sends it. WebKit
+    // here can't drag a finger.
+    if (browserName(page) === 'chromium') {
+      // The wheel over the photo scrolls it, not the page. First: after a finger's drag, Chromium here takes no wheel.
+      const b = (await box.boundingBox())!
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2)
+      const at = await scrolled(box)
+      await page.mouse.wheel(80, 80)
+      await expect.poll(() => scrolled(box), { message: `${stage}: the wheel doesn't scroll the photo` }).not.toEqual(at)
+      expect(await screenNow(page)).toEqual(before)
+      const cdp = await page.context().newCDPSession(page)
+      const drag = async (x: number, y: number, dx: number, dy: number) => {
+        const at = (i: number) => [{ x: Math.round(x + (dx * i) / 10), y: Math.round(y + (dy * i) / 10) }]
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) })
+        for (let i = 1; i <= 10; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(i) })
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      }
+      for (const [dx, dy] of [
+        [-150, -60],
+        [150, 60],
+        [0, -40],
+      ]) {
+        const at = await scrolled(box)
+        const ring = (await page.locator('.shot ellipse').all())[0]
+        const r = (await ring.boundingBox())!
+        const b = (await box.boundingBox())!
+        // On the first ring if it is in the box's view, else the box's middle.
+        const [x, y] = r.x > b.x && r.x + r.width < b.x + b.width && r.y > b.y && r.y + r.height < b.y + b.height ? [r.x + r.width / 2, r.y + r.height / 2] : [b.x + b.width / 2, b.y + b.height / 2]
+        await drag(x, y, dx, dy)
+        await expect.poll(() => scrolled(box), { message: `${stage}: a drag of ${dx}, ${dy} doesn't scroll the photo` }).not.toEqual(at)
+        await page.waitForTimeout(300) // a click a drag fired would be on the screen by now
+        expect(await screenNow(page), `${stage}: a drag of ${dx}, ${dy}`).toEqual(before)
+      }
+    }
+    // Keys: Tab stops on the photo's box, named, with a ring round it, and the arrow keys and Home and End scroll it.
+    await tabTo(page, box)
+    expect(await box.evaluate((el) => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle)).toBe('solid')
+    for (const key of ['End', 'Home', 'ArrowRight', 'ArrowDown']) {
+      const at = await scrolled(box)
+      await page.keyboard.press(key)
+      await expect.poll(() => scrolled(box), { message: `${stage}: ${key} doesn't scroll the photo` }).not.toEqual(at)
+    }
+    expect(await screenNow(page)).toEqual(before)
+  }
+  // A tap still labels: the first tube, wherever the photo is scrolled to.
+  await tapPhoto(page, size, [photo.tubes[0][0] * k, photo.tubes[0][1] * k])
+  await expect(page.getByRole('heading', { name: '1 of 10 labelled', exact: true })).toBeVisible()
+  // The keys still pick rings zoomed in, and the ring picked is scrolled into the box's view.
+  await tabTo(page, page.getByRole('button', { name: /^Ring 10: tap to label −$/ }))
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { name: '2 of 10 labelled', exact: true })).toBeVisible()
+  const [r, b] = [(await page.getByRole('button', { name: 'Ring 10, labelled −: tap to undo' }).boundingBox())!, (await box.boundingBox())!]
+  expect(r.x >= b.x - 1 && r.x + r.width <= b.x + b.width + 1 && r.y >= b.y - 1 && r.y + r.height <= b.y + b.height + 1).toBe(true)
+})
+
+test('at every phone size the Photo screen keeps its heading, Zoom in and actions on screen at fit and zoomed in, and zoomed in the photo scrolls in the space between them', async ({ page }) => {
+  test.setTimeout(180_000)
+  await page.goto('/app.html')
+  await toPhoto(page, 'Photo sizes')
+  const photo = syntheticPhoto('2x5')
+  await page.locator('input[type=file]').setInputFiles(photo.file)
+  await count(page, 10)
+  // Labelling, with a tap refused, so the status line under the buttons takes its room too.
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await tapPhoto(page, await photoSize(page), [4, 4])
+  await expect(page.getByRole('status')).not.toHaveText('')
+  let textNow = 100
+  for (const zoomed of [false, true]) {
+    if (zoomed) await zoomButton(page).click()
+    for (const { width, height, text = 100 } of sizes) {
+      const at = `${zoomed ? 'zoomed in' : 'at fit'}, ${width} x ${height}${text === 100 ? '' : `, text at ${text}%`}`
+      await page.setViewportSize({ width, height })
+      if (text !== textNow) await page.evaluate((text) => (document.documentElement.style.fontSize = `${text}%`), (textNow = text))
+      const got = await page.evaluate(() => {
+        scrollTo(0, 0)
+        const body = document.querySelector('main.body')!
+        body.scrollTop = 0
+        const box = (s: string) => document.querySelector(s)!.getBoundingClientRect().toJSON() as DOMRect
+        const shot = document.querySelector('.shot')!
+        const places = () => ['.bar', 'main h1', '.tools', '.actions', '.actions .btn:not(.ghost)', '.zoom', '.shot'].map(box)
+        const first = places()
+        shot.scrollTo(shot.scrollWidth, shot.scrollHeight)
+        const end = places()
+        shot.scrollTo(0, 0)
+        return {
+          screen: [innerWidth, innerHeight],
+          page: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
+          body: body.scrollHeight - body.clientHeight,
+          buttons: [...document.querySelectorAll('.actions .btn')].map((b) => b.getBoundingClientRect().toJSON() as DOMRect),
+          first,
+          end,
+          scrolls: [shot.scrollWidth - shot.clientWidth, shot.scrollHeight - shot.clientHeight],
+        }
+      })
+      const [w, h] = got.screen
+      const [bar, heading, tools, actions, main, zoom, shot] = got.first
+      expect(got.page[0], `${at}: the page scrolls sideways`).toBeLessThanOrEqual(w)
+      expect(got.buttons.every((b) => b.left >= 0 && b.right <= w + 0.5 && b.bottom <= h + 0.5), `${at}: a button is off the screen`).toBe(true)
+      expect(main.top, `${at}: the main button is under the line of actions`).toBeGreaterThanOrEqual(actions.top)
+      expect(actions.bottom, `${at}: the actions don't reach the bottom of the screen`).toBeCloseTo(h, 0)
+      expect(heading.top >= bar.bottom && tools.bottom <= actions.top && zoom.right <= w && zoom.height >= 48, `${at}: the heading or Zoom in is off the screen`).toBe(true)
+      if (!zoomed) continue
+      expect(got.page[1], `${at}: the page scrolls`).toBeLessThanOrEqual(h)
+      expect(got.scrolls[0], `${at}: the zoomed photo doesn't scroll sideways`).toBeGreaterThan(0)
+      // The box is between the line with Zoom in and the actions, or, where the screen is too short, 96 px tall and the middle scrolls.
+      if (got.body > 0) expect(shot.height, `${at}: the middle scrolls before the photo's box is down to 96 px`).toBeCloseTo(96, 0)
+      else expect(shot.top >= tools.bottom && shot.bottom <= actions.top + 0.5, `${at}: the photo's box is under the heading or the actions`).toBe(true)
+      expect(got.end, `${at}: scrolling the photo to its end moves the rest of the screen`).toEqual(got.first)
+    }
+  }
+})
+
 /**
  * A camera photo larger than the app keeps: run `seed` drawn at `scale` times its usual size, saved as a JPEG by
  * Chromium's encoder, which halves the colour's resolution as phone cameras do. Its tubes are where the app's copy,
