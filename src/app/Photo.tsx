@@ -21,7 +21,11 @@ export const ringsNote = (n: number) =>
 /** What the screen says after a tap that changed nothing at a stage: why, and what to do instead. */
 export const missNote = (miss: Miss, stage: 'rings' | 'label') =>
   ({
-    two: stage === 'rings' ? 'That spot is on two tubes. Tap where only one is.' : 'That spot is on two tubes. Tap the middle of one ring.',
+    // Where two found tubes overlap no tap can pick either, and a ring wholly inside another found tube has no other spot: say the way out.
+    two:
+      stage === 'rings'
+        ? 'That spot is on two tubes. Tap where only one is, or retake with the tubes apart.'
+        : 'That spot is on two tubes. Tap where only one is, or go Back and retake.',
     between: 'That tap was between two rings. Tap the middle of one.',
     // Only while labelling: while fixing, a tap on no ring adds one.
     far: 'That spot is on no ring. Tap the middle of a ring, or tap Back to add one there.',
