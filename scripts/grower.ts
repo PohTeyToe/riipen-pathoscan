@@ -19,24 +19,24 @@ export const FINGER_PX = 2
 export function grower(reader: Reader, width: number) {
   const px = width / PHONE_PX
   /** What a tap at p does while fixing: `-k` takes tube k's ring off, `+` adds a ring, else why nothing. */
-  const fixes = (tubes: Region[], [x, y]: Point) => {
-    const after = reader.fixTap(tubes, x, y, width, px)
+  const fixes = (tubes: Region[], found: Region[], [x, y]: Point) => {
+    const after = reader.fixTap(tubes, found, x, y, width, px)
     if (typeof after === 'string') return after
     const k = tubes.findIndex((t) => !after.includes(t))
     return k < 0 ? '+' : `-${k}`
   }
   /**
-   * Whether every tap within FINGER_PX of p means what a tap at p means. The square round the finger is cut
-   * in four, and each part again, until reader.tubeAt gives one answer for all of a part, which it does only
-   * where that holds by distances alone. A part still unsure at a 128th of a CSS px fails the tap, so a spot a
-   * slip would change always fails, and so does one where a change is that close past the finger's edge.
+   * Whether every tap within FINGER_PX of p means what a tap at p means, at either stage (reader.tubeAt). The
+   * square round the finger is cut in four, and each part again, until reader.tubeAt gives one answer for all
+   * of a part, which it does only where that holds by distances alone. A part still unsure at a 128th of a CSS
+   * px fails the tap. So it never passes a tap a slip would change; it may fail one that no slip changes.
    */
-  const sure = (tubes: Region[], [x, y]: Point, stage: 'fix' | 'label') => {
+  const sure = (tubes: Region[], found: Region[], [x, y]: Point) => {
     const f = FINGER_PX * px
-    const k = reader.tubeAt(tubes, x, y, width, px, stage)
+    const k = reader.tubeAt(tubes, found, x, y, width, px)
     const same = (cx: number, cy: number, s: number): boolean => {
       if (Math.hypot(Math.max(Math.abs(cx - x) - s, 0), Math.max(Math.abs(cy - y) - s, 0)) > f) return true
-      const all = reader.tubeAt(tubes, cx, cy, width, px, stage, s * Math.SQRT2)
+      const all = reader.tubeAt(tubes, found, cx, cy, width, px, s * Math.SQRT2)
       if (all !== undefined) return all === k
       if (s < px / 128) return false
       const q = s / 2
@@ -50,23 +50,12 @@ export function grower(reader: Reader, width: number) {
     const [rx, ry] = [e.rx + (reader.RING_STROKE_PX / 2) * px, e.ry + (reader.RING_STROKE_PX / 2) * px]
     return { x0: e.cx - rx, x1: e.cx + rx, y0: e.cy - ry, y1: e.cy + ry, cx: e.cx, cy: e.cy }
   }
-  /**
-   * The ring the grower sees on each tube, or -1 for none: the ring a tap on the tube's point would take off.
-   * Failing that, the ring a finger's tap there surely labels, if no other tube has that ring by the first
-   * test: the finder can find only the top of a bright tube's liquid, and the ring drawn there is still that
-   * tube's ring.
-   */
-  const seen = (tubes: Region[], pts: Point[]) => {
-    const on = pts.map((p) => {
-      const k = reader.tubeAt(tubes, ...p, width, px, 'fix')
+  /** The ring the grower sees on each tube, or -1 for none: the ring a tap on the tube's point means. */
+  const seen = (tubes: Region[], found: Region[], pts: Point[]) =>
+    pts.map((p) => {
+      const k = reader.tubeAt(tubes, found, ...p, width, px)
       return typeof k === 'number' ? k : -1
     })
-    return pts.map((p, j) => {
-      if (on[j] >= 0) return on[j]
-      const k = reader.tubeAt(tubes, ...p, width, px, 'label')
-      return typeof k === 'number' && !on.includes(k) && sure(tubes, p, 'label') ? k : -1
-    })
-  }
   return {
     sure,
     seen,
@@ -81,7 +70,7 @@ export function grower(reader: Reader, width: number) {
       let tubes = found
       let [removed, added] = [0, 0]
       for (let taps = 0; taps <= found.length + 3 * pts.length; taps++) {
-        const own = seen(tubes, pts)
+        const own = seen(tubes, found, pts)
         const bad = tubes.flatMap((_, k) => (own.filter((o) => o === k).length !== 1 ? [k] : []))
         if (bad.length) {
           // The first of them a finger can take off: taking one off can free a spot on a ring beside it.
@@ -92,19 +81,19 @@ export function grower(reader: Reader, width: number) {
             const spots: Point[] = [aim]
             for (let x = area.x0; x <= area.x1; x += px) for (let y = area.y0; y <= area.y1; y += px) spots.push([x, y])
             const far = (p: Point) => Math.hypot(p[0] - aim[0], p[1] - aim[1])
-            return spots.sort((a, b) => far(a) - far(b)).find((p) => fixes(tubes, p) === `-${k}` && sure(tubes, p, 'fix')) ?? null
+            return spots.sort((a, b) => far(a) - far(b)).find((p) => fixes(tubes, found, p) === `-${k}` && sure(tubes, found, p)) ?? null
           }, null)
           if (!tap) return { error: `no finger-sized spot takes off ring ${bad.map((k) => k + 1).join(' or ')}`, removed, added }
-          tubes = reader.fixTap(tubes, ...tap, width, px) as Region[]
+          tubes = reader.fixTap(tubes, found, ...tap, width, px) as Region[]
           removed++
           continue
         }
         const missed = own.indexOf(-1)
         if (missed < 0) return { tubes, removed, added }
-        const does = fixes(tubes, pts[missed])
-        if (!does.startsWith('+') || !sure(tubes, pts[missed], 'fix'))
+        const does = fixes(tubes, found, pts[missed])
+        if (!does.startsWith('+') || !sure(tubes, found, pts[missed]))
           return { error: `no finger-sized tap on tube ${missed + 1} rings it (a tap there: ${does})`, removed, added }
-        tubes = reader.fixTap(tubes, ...pts[missed], width, px) as Region[]
+        tubes = reader.fixTap(tubes, found, ...pts[missed], width, px) as Region[]
         added++
       }
       return { error: 'taps did not give one ring per tube', removed, added }
@@ -114,13 +103,13 @@ export function grower(reader: Reader, width: number) {
      * order, once every ring has a label and each tube's label is on that tube's own ring; else why not, as the
      * screen would then show a label on the wrong tube or keep its button off.
      */
-    label(tubes: Region[], pts: Point[]): number[] | string {
-      const own = seen(tubes, pts)
+    label(tubes: Region[], pts: Point[], found: Region[]): number[] | string {
+      const own = seen(tubes, found, pts)
       if (own.includes(-1)) return `tube ${own.indexOf(-1) + 1} has no ring`
       let order: number[] = []
       for (const [j, p] of pts.entries()) {
-        const next = reader.labelTap(tubes, order, ...p, width, px)
-        if (typeof next === 'string' || !sure(tubes, p, 'label')) return `no finger-sized tap on tube ${j + 1} labels it`
+        const next = reader.labelTap(tubes, found, order, ...p, width, px)
+        if (typeof next === 'string' || !sure(tubes, found, p)) return `no finger-sized tap on tube ${j + 1} labels it`
         order = next
       }
       return order.length === tubes.length && own.every((k, j) => order[j] === k) ? order : 'taps did not give one ring per tube'

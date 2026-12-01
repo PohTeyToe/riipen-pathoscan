@@ -173,13 +173,14 @@ async function worker(queue: Job[]) {
             return { rings, order }
           }
           // The root's grower: this one gives tubes and a label order or why not; before, rings and an order or null.
-          type Old = (r: typeof reader, w: number) => { fixRings: (f: Region[], p: [number, number][]) => { error: string } | { rings: Region[] }; label: (r: Region[], p: [number, number][]) => number[] | null }
+          type Old = (r: typeof reader, w: number) => { fixRings: (f: Region[], p: [number, number][]) => { error: string } | { rings: Region[] }; label: (r: Region[], p: [number, number][], f: Region[]) => number[] | null }
           const grower: typeof import('./grower')['grower'] | Old = (await load('/scripts/grower.ts')).grower
           const { fixRings, label } = grower(reader, img.width) as unknown as ReturnType<Old>
-          const fixed = fixRings(reader.findRings(img), pts) as { error: string } | { rings: Region[] } | { tubes: Region[] }
+          const found = reader.findRings(img)
+          const fixed = fixRings(found, pts) as { error: string } | { rings: Region[] } | { tubes: Region[] }
           if ('error' in fixed) return { error: fixed.error }
           const rings = 'tubes' in fixed ? fixed.tubes : fixed.rings
-          const order = label(rings, pts) as number[] | string | null
+          const order = label(rings, pts, found) as number[] | string | null
           return order === null ? { error: 'taps did not give one ring per tube' } : typeof order === 'string' ? { error: order } : { rings, order }
         }
         const tapped = await tap()

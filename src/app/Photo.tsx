@@ -18,12 +18,13 @@ export const ringsNote = (n: number) =>
       ? 'Too few rings. Tap each tube that has no ring.'
       : 'Tap a tube to ring it. Tap a ring to remove it.'
 
-/** What the screen says after a tap that changed nothing: why, and what to do instead. */
-export const missNote = (miss: Miss) =>
+/** What the screen says after a tap that changed nothing at a stage: why, and what to do instead. */
+export const missNote = (miss: Miss, stage: 'rings' | 'label') =>
   ({
     two: 'That spot is on two tubes. Tap where only one is.',
     between: 'That tap was between two tubes. Tap the middle of one.',
     far: 'That tap was on no ring. Tap the middle of a tube.',
+    gone: stage === 'rings' ? 'A tube you took off is there. Tap the middle of a tube.' : 'A tube you took off is there. Tap the middle of a ring, or Back to ring it.',
   })[miss]
 
 interface Props {
@@ -46,6 +47,8 @@ export function Photo({ run, assay, act, back, error }: Props) {
   const [shot, setShot] = useState<{ url: string; img: Img }>()
   /** The tubes, one per ring on show (reader.tubeAt): the finder's boxes, then what the taps leave. */
   const [tubes, setTubes] = useState<Region[]>([])
+  /** The finder's boxes, on show or not: liquid it saw, which a tap off them can't give to another ring. */
+  const [found, setFound] = useState<Region[]>([])
   /** The tubes before each change while fixing, the last change last: Undo takes it back. */
   const [undo, setUndo] = useState<Region[][]>([])
   const [stage, setStage] = useState<'rings' | 'label'>('rings')
@@ -68,7 +71,9 @@ export function Photo({ run, assay, act, back, error }: Props) {
         const img = await loadImage(blob)
         if (!live) return
         setShot({ url: URL.createObjectURL(blob), img })
-        setTubes(findRings(img))
+        const rings = findRings(img)
+        setFound(rings)
+        setTubes(rings)
       })
       .catch(() => live && setBad(true))
     return () => {
@@ -113,7 +118,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
   /** A tap on the photo: one rule (reader.tubeAt) says which tube it means at both stages, or why none. */
   const tap = (x: number, y: number, px: number) => {
     const w = shot!.img.width
-    const out = stage === 'rings' ? fixTap(tubes, x, y, w, px) : labelTap(tubes, order, x, y, w, px)
+    const out = stage === 'rings' ? fixTap(tubes, found, x, y, w, px) : labelTap(tubes, found, order, x, y, w, px)
     setMiss(typeof out === 'string' ? out : undefined)
     if (typeof out === 'string') return
     if (stage === 'rings') change(out as Region[])
@@ -231,7 +236,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
         )}
         {/* Down here, not above the photo, so a message never moves the photo under the finger. */}
         <p className="note under miss" role="status">
-          {miss && missNote(miss)}
+          {miss && missNote(miss, stage)}
         </p>
       </footer>
     </div>
