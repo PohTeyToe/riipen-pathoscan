@@ -15,16 +15,16 @@ Node 22 (22.12 or later) or Node 24. Vitest 5 needs one of those. Keep `.npmrc`,
 
 ```bash
 npm install
-npx playwright install chromium   # once: the end-to-end tests and the photo scripts drive Chromium
+npx playwright install chromium webkit   # once: the end-to-end tests drive both, the photo scripts Chromium
 npm run dev         # http://localhost:5102/app.html (field app) and / (demo page)
 npm run typecheck   # tsc, no output when clean
 npm test            # 186 unit tests in 12 files (vitest)
-npm run e2e         # 31 end-to-end tests (Playwright): builds, serves on port 5112, drives the field app and checks the demo page loads
+npm run e2e         # 35 end-to-end tests (Playwright) in Chromium and in WebKit: builds, serves on ports 5112 and 5113, drives the field app and checks the demo page loads
 npm run build       # type-check, then the static site in dist/
 npm run preview     # serves dist/ on port 5102
 ```
 
-The service worker exists only in a build, so test offline behaviour with `npm run build` and `npm run preview`, or with `npm run e2e`. The end-to-end tests run in Chromium set up as a Pixel 7 (412 by 839, touch), some at smaller sizes. The camera, share sheet, install offer and location are stand-ins there.
+The service worker exists only in a build, so test offline behaviour with `npm run build` and `npm run preview`, or with `npm run e2e`. The end-to-end tests run twice: in Chromium set up as a Pixel 7 (412 by 839, touch), and in WebKit set up as an iPhone 14 in Safari (390 by 664, the part of the screen Safari's bars leave), some at other sizes. Each browser has its own build and port, and the tests run one at a time, since WebKit on Windows stalls beside Chromium. The two laptop tests run in Chromium only. The camera, share sheet, install offer and location are stand-ins there. A full run takes about 7 minutes.
 
 ## How a run goes through the app
 
@@ -181,7 +181,7 @@ Unit tests sit next to the code they test (`*.test.ts`), plus `src/page.test.ts`
 ## Known limits
 
 - Two tap faults on the Photo screen. While labelling, a tap on the far end of a tall ring does nothing. When two tubes sit very close on screen, a tap on one can label its neighbour, which can swap a control. A redesign of the tap handling is under way.
-- On an iPhone-sized screen in WebKit, guide steps 2, 7 and 9 are too tall and overflow. A fix is under way.
+- On an iPhone SE in Safari (about 375 by 548), six guide steps are taller than the screen and scroll down. Done stays pinned in view. Every step fits on bigger iPhones.
 - Chromium and WebKit shrink the photo differently, so a tube near the 20% cutoff can be held in one browser and negative in the other. See [weakness 5 in the method notes](docs/method-notes.md#10-known-weaknesses-and-what-would-fix-each).
 - The reader's own weaknesses, each with what would fix it, are in the method notes: a positive whose colour barely changed can be called negative, a weak control still sets the scale, an acidic extract can turn a negative orange, clipping a phone tone-maps can hide, a very warm light (about 1,800 K) can make confident wrong calls, and many tubes are held.
 - Clearing the browser's data deletes every run. There is no backup and no sync.
@@ -189,7 +189,7 @@ Unit tests sit next to the code they test (`*.test.ts`), plus `src/page.test.ts`
 ## What is not validated
 
 - No canola call has been scored against anyone's reading. PathoScan's marks on its photos are needed for that.
-- Nothing has run on a real phone: not the camera, the phone's own photo processing, the share sheet or the home-screen install. Safari itself, Firefox and Samsung Internet are untested. The end-to-end tests run in desktop Chromium set up as a phone.
+- Nothing has run on a real phone: not the camera, the phone's own photo processing, the share sheet or the home-screen install. Safari itself, Firefox and Samsung Internet are untested. The end-to-end tests run in desktop Chromium and WebKit on Windows, set up as phones. Whether Safari on an iPhone sizes the screen the way the short-screen layout assumes is unchecked.
 - Two guide instructions are provisional: how to pick the eight field samples (step 1) and the 5-minute cooling time (step 9).
 - The curve and cutoffs come from synthetic runs. See [section 9 of the method notes](docs/method-notes.md#9-how-the-model-was-fit-and-what-that-means-for-trust).
 
