@@ -7,5 +7,5 @@ import { draw, loadImage, unlessStuck, type Reading } from '../lib/photo'
 export async function encodePhoto(file: Blob, reading?: Reading): Promise<Blob> {
   const canvas = document.createElement('canvas')
   draw(canvas, await loadImage(file, reading))
-  return unlessStuck(new Promise((done, fail) => canvas.toBlob((b) => (b ? done(b) : fail(new Error("Couldn't encode the photo"))), 'image/jpeg', 0.9)))
+  return unlessStuck(new Promise((done, fail) => canvas.toBlob((b) => (b ? done(b) : fail(new Error("Couldn't encode the photo"))), 'image/jpeg', 0.9)), reading?.signal)
 }

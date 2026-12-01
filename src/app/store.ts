@@ -99,10 +99,10 @@ export const startTimer = (seen: Seen, step: string, at: number) =>
 
 /**
  * Saves a photo under a new key and points the run at it, a new take, replacing (and deleting) the photo before.
- * A run that's already read keeps its photo: the new one is deleted and null comes back. If the run can't be
- * updated, the new photo is deleted too.
+ * A run that's already read keeps its photo, and so does one when `wanted` says no at the moment the run would
+ * change: the new one is deleted and null comes back. If the run can't be updated, the new photo is deleted too.
  */
-export async function takePhoto(seen: Seen, jpeg: Blob): Promise<string | null> {
+export async function takePhoto(seen: Seen, jpeg: Blob, wanted = () => true): Promise<string | null> {
   const key = `${seen.id}/${crypto.randomUUID()}`
   const photo: StoredPhoto = { type: jpeg.type, bytes: await jpeg.arrayBuffer() }
   await set(key, photo, photos())
@@ -110,7 +110,7 @@ export async function takePhoto(seen: Seen, jpeg: Blob): Promise<string | null> 
   let taken: boolean
   try {
     taken = await change(seen, (run) => {
-      if (run.read) return null
+      if (run.read || !wanted()) return null
       old = run.photoKey
       return { ...run, take: run.take + 1, photoKey: key }
     })

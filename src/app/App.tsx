@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { Guide } from './Guide'
 import { NewRun } from './NewRun'
+import { runAt } from './run'
 import { Runs } from './Runs'
 import { useUpdate } from './update'
 
@@ -12,7 +13,7 @@ const onHash = (f: () => void) => {
 
 export default function App() {
   const hash = useSyncExternalStore(onHash, () => location.hash)
-  const run = /^#\/run\/(.+)$/.exec(hash)
+  const run = runAt(hash)
   const update = useUpdate()
   return (
     <>
@@ -24,7 +25,7 @@ export default function App() {
           </button>
         </div>
       )}
-      {hash === '#/new' ? <NewRun /> : run ? <Guide key={run[1]} id={decodeURIComponent(run[1])} /> : <Runs />}
+      {hash === '#/new' ? <NewRun /> : run !== undefined ? <Guide key={run} id={run} /> : <Runs />}
     </>
   )
 }

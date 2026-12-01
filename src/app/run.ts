@@ -86,6 +86,12 @@ export function newRun(assay: Assay, input: Pick<Run, 'field' | 'notes' | 'gps'>
 /** The treatAt a run of this many samples is read under: its test's rule, only for the number of samples the rule is for. */
 export const treatAtFor = (assay: Assay, samples: number) => (assay.rule?.samples === samples ? assay.rule.treatAt : undefined)
 
+/** The id of the run a page address opens (`#/run/<id>`), if it opens one. App routes by it. */
+export const runAt = (hash: string) => {
+  const route = /^#\/run\/(.+)$/.exec(hash)
+  return route ? decodeURIComponent(route[1]) : undefined
+}
+
 /** The index of the step to show: the first one not done, or -1 when the guide is finished. */
 export const currentStep = (run: Run, assay: Assay) => assay.steps.findIndex((s) => !run.steps[s.id]?.done)
 

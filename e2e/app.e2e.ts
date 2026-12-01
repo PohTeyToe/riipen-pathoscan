@@ -2379,6 +2379,89 @@ test("Back stops a photo being read on the tap, though the guide takes a while t
   await expect(page.locator('.shot svg')).toBeVisible()
 })
 
+test('a photo made just as the grower leaves by Runs or the back gesture is not kept, though the page hears of the new address only after it is made', async ({ page }) => {
+  // While `holding`, the page hears of a new address only when the test lets it, as late as a browser may tell it.
+  // Set up before the app's own listener, so it comes first.
+  await page.addInitScript(() => {
+    const w = window as unknown as { holding: boolean; held: boolean }
+    addEventListener('hashchange', (e) => w.holding && (e.stopImmediatePropagation(), (w.held = true)), { capture: true })
+  })
+  await page.goto('/app.html')
+  await toPhoto(page, 'Left as it was made')
+  const id = runId(page)
+  for (const leave of ['Runs', 'the back gesture']) {
+    await page.evaluate(() => {
+      const w = window as unknown as { holding: boolean; held: boolean; made: boolean; letMade: () => void }
+      Object.assign(w, { holding: true, held: false, made: false })
+      const own = HTMLCanvasElement.prototype.toBlob
+      // The JPEG is made at once, and the screen told of it when the test lets it.
+      HTMLCanvasElement.prototype.toBlob = function (this: HTMLCanvasElement, done: BlobCallback, ...rest) {
+        HTMLCanvasElement.prototype.toBlob = own
+        own.call(this, (blob) => Object.assign(w, { made: true, letMade: () => done(blob) }), ...rest)
+      }
+    })
+    await page.locator('input[type=file]').setInputFiles(syntheticPhoto().file)
+    await expect.poll(() => page.evaluate(() => (window as unknown as { made: boolean }).made)).toBe(true)
+    if (leave === 'Runs') await page.getByRole('link', { name: /Runs/ }).click()
+    else await page.goBack()
+    await expect.poll(() => page.evaluate(() => (window as unknown as { held: boolean }).held)).toBe(true)
+    // The screen, not yet told the grower has left, goes on to save the photo: the store keeps none, and the
+    // screen is ready for a photo again.
+    await page.evaluate(() => (window as unknown as { letMade: () => void }).letMade())
+    await expect(page.locator('.camera')).toHaveText('Take photo')
+    await page.evaluate(() => {
+      ;(window as unknown as { holding: boolean }).holding = false
+      dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    const back = page.getByRole('link', { name: /Left as it was made/ })
+    await expect(back).toBeVisible()
+    expect(await storedRun(page, id), leave).not.toHaveProperty('photoKey')
+    expect(await photoKeys(page), leave).toEqual([])
+    await back.click()
+    await expect(page.getByRole('heading', { name: 'Take photo', exact: true })).toBeVisible()
+    await arm(page)
+  }
+  await page.locator('input[type=file]').setInputFiles(syntheticPhoto().file)
+  await expect(page.getByRole('heading', { name: '10 tubes', exact: true })).toBeVisible()
+})
+
+test("Back that can't save its step while a photo's decode or encode never ends gives the camera back at once, with only the save's message", async ({ page }) => {
+  await page.goto('/app.html')
+  await toPhoto(page, 'Back with a stuck photo')
+  const id = runId(page)
+  for (const method of ['decode', 'toBlob'] as const) {
+    await page.evaluate((method) => {
+      const w = window as unknown as { stuck: boolean; unstick: () => void }
+      const proto = method === 'decode' ? HTMLImageElement.prototype : HTMLCanvasElement.prototype
+      const own = Object.getOwnPropertyDescriptor(proto, method)!
+      w.stuck = false
+      // Never settles, never calls back.
+      Object.defineProperty(proto, method, { configurable: true, value: () => ((w.stuck = true), method === 'decode' ? new Promise(() => {}) : undefined) })
+      w.unstick = () => Object.defineProperty(proto, method, own)
+    }, method)
+    await page.locator('input[type=file]').setInputFiles(syntheticPhoto().file)
+    await expect.poll(() => page.evaluate(() => (window as unknown as { stuck: boolean }).stuck)).toBe(true)
+    await page.evaluate(() => {
+      const own = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<typeof own>) {
+        if (this.name !== 'runs') return own.apply(this, args)
+        IDBObjectStore.prototype.put = own
+        throw new DOMException('No room', 'QuotaExceededError')
+      }
+    })
+    await page.getByRole('button', { name: 'Back' }).click()
+    await expect(page.getByText("Couldn't save. Try again.")).toBeVisible()
+    // Well inside the 30 s a browser gets to finish: the clock is not moved on.
+    await expect(page.locator('.camera'), method).toHaveText('Take photo')
+    await expect(page.locator('input[type=file]')).toBeEnabled()
+    await expect(page.getByText("Couldn't read that photo. Take it again.")).toHaveCount(0)
+    await page.evaluate(() => (window as unknown as { unstick: () => void }).unstick())
+  }
+  expect(await storedRun(page, id)).not.toHaveProperty('photoKey')
+  await page.locator('input[type=file]').setInputFiles(syntheticPhoto().file)
+  await expect(page.getByRole('heading', { name: '10 tubes', exact: true })).toBeVisible()
+})
+
 // Runs last: it rebuilds its project's build under that project's running preview server.
 test('a new version waits until the grower taps Reload, then takes over in every open tab', async ({ page, context }, { project }) => {
   // The build alone can take most of a minute on a busy machine: three times the usual limit.

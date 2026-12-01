@@ -16,11 +16,20 @@ const TURN_MS = 40
 /** How long a browser may take to decode a photo, or to encode one, before it is taken to have failed. */
 const STUCK_MS = 30_000
 
-/** `p`, or a failure if it hasn't settled in STUCK_MS: a browser can leave a decode or an encode unfinished for good. */
-export function unlessStuck<T>(p: Promise<T>) {
+/**
+ * `p`, or a failure as soon as `signal` aborts or if `p` hasn't settled in STUCK_MS: a browser can leave a decode or
+ * an encode unfinished for good, and one no longer wanted mustn't hold up the screen.
+ */
+export function unlessStuck<T>(p: Promise<T>, signal?: AbortSignal) {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const stuck = new Promise<never>((_, fail) => (timer = setTimeout(() => fail(new Error('The browser never finished')), STUCK_MS)))
-  return Promise.race([p, stuck]).finally(() => clearTimeout(timer))
+  let stop = () => {}
+  const stuck = new Promise<never>((_, fail) => {
+    timer = setTimeout(() => fail(new Error('The browser never finished')), STUCK_MS)
+    stop = () => fail(signal!.reason)
+    signal?.addEventListener('abort', stop)
+    if (signal?.aborted) stop()
+  })
+  return Promise.race([p, stuck]).finally(() => (clearTimeout(timer), signal?.removeEventListener('abort', stop)))
 }
 
 /**
@@ -43,7 +52,7 @@ function turn(signal?: AbortSignal) {
 }
 
 export interface Reading {
-  /** Once aborted, the photo is read no further and loadImage throws. */
+  /** Once aborted, the photo is read no further, and loadImage, or encodePhoto, throws at once. */
   signal?: AbortSignal
   /** How much of the photo has been read, from 0 to 1, now and then while it is read. */
   progress?: (done: number) => void
@@ -62,7 +71,7 @@ export async function loadImage(src: string | Blob, { signal, progress }: Readin
     const el = new Image()
     el.decoding = 'async'
     el.src = url
-    await unlessStuck(el.decode())
+    await unlessStuck(el.decode(), signal)
     const [width, height] = [el.naturalWidth, el.naturalHeight]
     const k = Math.min(1, MAX_SIDE / Math.max(width, height))
     const strip = Math.max(1, Math.min(height, TILE_SIDE, Math.floor(STRIP_PX / width)))

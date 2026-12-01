@@ -5,7 +5,7 @@ import type { Img } from '../lib/synth'
 import type { Assay } from './assays/assay'
 import { encodePhoto } from './camera'
 import { findRings, fixTap, LABELS, labelTap, MIN_TUBES, readTubes, ROLES, tapInOrder, ZOOM, type Miss } from './reader'
-import { treatAtFor, type Run } from './run'
+import { runAt, treatAtFor, type Run } from './run'
 import { Shot } from './Shot'
 import { getPhoto, saveRead, takePhoto } from './store'
 import { Bar, useArmed } from './ui'
@@ -92,19 +92,9 @@ export function Photo({ run, assay, act, back, error }: Props) {
     heading.current?.focus({ preventScroll: true })
   }, [stage])
 
-  /**
-   * The camera's photo being read, if one is. Back stops it on the tap, and Runs or the phone's back gesture as the
-   * page's address changes, before the screen goes: it is then read no further and not saved.
-   */
+  /** The camera's photo being read, if one is: Back stops it on the tap, and the screen going stops it too. */
   const importing = useRef<AbortController>(undefined)
-  useEffect(() => {
-    const leave = () => importing.current?.abort()
-    addEventListener('hashchange', leave)
-    return () => {
-      removeEventListener('hashchange', leave)
-      leave()
-    }
-  }, [])
+  useEffect(() => () => importing.current?.abort(), [])
   // Always from the saved file, so a reload or a reread sees the same pixels.
   useEffect(() => {
     const leave = new AbortController()
@@ -135,9 +125,14 @@ export function Photo({ run, assay, act, back, error }: Props) {
     setDone(0)
     try {
       const jpeg = await encodePhoto(file, { signal, progress: setDone })
-      if (!signal.aborted) await act(() => takePhoto(run, jpeg))
+      // The one rule for keeping the photo, checked once, inside the store's write, at the moment the run would point
+      // at it: the grower is still on this run's Photo screen. That is, Back not tapped and the screen still up (the
+      // signal), and the address, read then, still opens this run, so Runs, the back gesture or a typed address count
+      // from the moment the address changes, before the page hears of it. So nothing is kept once the grower has left.
+      // A grower who leaves after that moment leaves with the photo kept, as after any save.
+      await act(() => takePhoto(run, jpeg, () => !signal.aborted && runAt(location.hash) === run.id))
     } catch {
-      // Stopped by Back: no message. If Back then can't save the step, this screen stays, ready for a photo.
+      // Stopped: no message. If Back then can't save the step, this screen stays, ready for a photo at once.
       if (!signal.aborted) setBad(true)
     }
     setBusy(false)

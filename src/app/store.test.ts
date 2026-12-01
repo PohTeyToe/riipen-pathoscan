@@ -272,6 +272,17 @@ describe('the read and the taps', () => {
     expect(await (await getPhoto(second))!.text()).toBe('second')
   })
 
+  it('keeps no photo if, at the moment the run would point at it, the screen that took it no longer wants it', async () => {
+    await addRun(run('left', 7005))
+    let here = true
+    const taking = takePhoto(on('id-left'), jpeg('taken'), () => here)
+    here = false // the grower leaves while the photo is being stored, before the run changes
+    expect(await taking).toBeNull()
+    expect(await getRun('id-left')).toMatchObject({ take: 0 })
+    expect(await getRun('id-left')).not.toHaveProperty('photoKey')
+    expect((await keys(createStore('pathoscan-photos', 'photos'))).filter((k) => String(k).startsWith('id-left/'))).toEqual([])
+  })
+
   it('stores a photo as its bytes, not a Blob, which private WebKit tabs refuse, and still opens one saved as a Blob', async () => {
     await addRun(run('bytes', 7010))
     const key = (await takePhoto(on('id-bytes'), jpeg('taken')))!
