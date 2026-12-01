@@ -89,7 +89,7 @@ describe('what a tap means, at both stages (the cases each review round found)',
     expect(fix(tubes, tubes, 49.8, 103)).toEqual(drop(tubes, 0))
     expect(label(tubes, tubes, 49.8, 103)).toEqual([0])
   })
-  it("3: a ring taken off a tube in a close pair comes back only by Undo: a tap there is inside the neighbour's drawn ring, so it means nothing", () => {
+  it("3: a ring taken off a tube in a close pair comes back with a tap on its liquid, though the neighbour's drawn ring covers it", () => {
     // Ten liquids 12 px across on a 1400 px photo, the first two 23 px apart.
     const xs = [100, 123, 250, 380, 510, 640, 770, 900, 1030, 1160]
     const img: Img = { width: 1400, height: 588, data: new Uint8ClampedArray(1400 * 588 * 4) }
@@ -101,10 +101,13 @@ describe('what a tap means, at both stages (the cases each review round found)',
     const px = img.width / 360
     const off = fixTap(found, found, 123, 294, img.width, px) as Region[]
     expect(off).toEqual(drop(found, 1))
-    // The second liquid lies inside the first one's drawn ring: the finder saw a tube there, so the first ring
-    // neither comes off nor takes a label from it.
-    expect(fixTap(off, found, 123, 294, img.width, px)).toBe('gone')
-    expect(labelTap(off, found, [], 123, 294, img.width, px)).toBe('gone')
+    // The second liquid lies inside the first one's drawn ring, but the finder boxed it: only its own ring can be
+    // meant there. With that off, a label tap there is on no ring, and a fixing tap rings it again.
+    expect(labelTap(off, found, [], 123, 294, img.width, px)).toBe('far')
+    const back = fixTap(off, found, 123, 294, img.width, px) as Region[]
+    expect(back.slice(0, 9)).toEqual(off)
+    expect(onBox(found[1], back[9].cx, back[9].cy)).toBe(true)
+    expect(labelTap(back, found, [], 123, 294, img.width, px)).toEqual([9])
   })
   it('4: a ring taken off leaves its box as liquid; a tap near its top rings the tube there, and a second tap near its bottom is a second ring, too many to go on', () => {
     // Two rows of five. Nothing about the box says whether it was one tube, so a tap there only adds.
@@ -182,20 +185,22 @@ describe("the finder's boxes stay liquid after their rings come off (Codex round
     expect(label(top, found, 49.5, 100, p)).toBe('far')
     expect(label(top, found, 40, 60, p)).toEqual([3])
   })
-  it("means nothing at either stage on liquid the finder saw, its ring off, inside a neighbour's drawn ring; clear of that ring a tap rings it", () => {
+  it("takes off and labels nothing on liquid the finder saw, its ring off, inside a neighbour's drawn ring: a fixing tap there rings it", () => {
     // The small tube 3 px from the first: its drawn ring reaches 2.6 px over the first tube's liquid.
     const found = codex(53)
     const off = fix(found, found, 40, 100, p)
     expect(off).toEqual(drop(found, 0))
     expect(means(off, 49, 100, p, W, off)).toBe(0) // with the box forgotten, the neighbour's
-    expect(means(off, 49, 100, p, W, found)).toBe('gone')
-    expect(fixTap(off, found, 49 * p, 100 * p, W, p)).toBe('gone')
-    expect(label(off, found, 49, 100, p)).toBe('gone')
+    expect(means(off, 49, 100, p, W, found)).toBe('far')
+    expect(label(off, found, 49, 100, p)).toBe('far')
+    const ringed = fix(off, found, 49, 100, p)
+    expect(ringed.slice(0, 3)).toEqual(off)
+    expect(onBox(found[0], ringed[3].cx, ringed[3].cy)).toBe(true)
     const again = fix(off, found, 40, 100, p)
     expect(again).toHaveLength(4)
     expect(label(again, found, 40, 100, p)).toEqual([3])
   })
-  it('after a box over two tubes comes off and each gets a ring, labels each from inside its ring, and neither from the box between them', () => {
+  it('after a box over two tubes comes off and each gets a ring, labels each from inside its ring, and neither from the box between them, where a tap adds a ring', () => {
     // Liquids 20 x 50 px at 20 and 60 found as one box, and a third at 130: a box's size never decides a tap.
     const found = [tube(20, 75, 80, 125), tube(130, 75, 150, 125)]
     let tubes = found
@@ -210,9 +215,34 @@ describe("the finder's boxes stay liquid after their rings come off (Codex round
     }
     expect(counts).toEqual([2, 1, 2, 3])
     expect([30, 70, 140].map((x) => means(tubes, x, 100, P, W, found))).toEqual([1, 2, 0])
-    // On the box between the rings: inside a ring's line, nothing; halfway, past both lines, a new ring while fixing.
-    expect([44, 50, 56].map((x) => means(tubes, x, 100, P, W, found))).toEqual(['gone', 'far', 'gone'])
-    expect(fixTap(tubes, found, 56 * P, 100 * P, W, P)).toBe('gone')
+    // On the box between the added rings, even inside one's drawn line: on no ring, so a fixing tap adds one.
+    expect([44, 50, 56].map((x) => means(tubes, x, 100, P, W, found))).toEqual(['far', 'far', 'far'])
+    expect(fix(tubes, found, 56, 100)).toHaveLength(4)
+  })
+  it("never gives one known tube's liquid to another: Codex round 4, at both stages", () => {
+    // A tall tube, a small one 3 px to its right, two more far off. Off with the tall one's ring, off with the
+    // small one's, and the small one ringed again by a tap: its new ring is cut back clear of the tall one's box.
+    const found = [tube(30, 50, 50, 150, 40, 100, p), tube(53, 96, 61, 104, 57, 100, p), ...[177, 307].map((x) => tube(x, 90, x + 20, 110, x + 10, 100, p))]
+    const steps = [found]
+    for (const [x, y] of [
+      [40, 100],
+      [57, 100],
+      [57, 100],
+    ])
+      steps.push(fix(steps[steps.length - 1], found, x, y, p))
+    expect(steps.map((t) => t.length)).toEqual([4, 3, 2, 3])
+    const tubes = steps[3]
+    expect(tubes[2].cx - tubes[2].r!).toBeGreaterThanOrEqual(found[0].x1 - 1e-9)
+    // On the tall tube's liquid, beside the small tube's new ring: labels nothing, takes nothing off, and while
+    // fixing rings the tall tube there. Every tap within a finger of it agrees, so the grower never aims there.
+    for (const x of [49, 49.5]) {
+      expect([x, label(tubes, found, x, 100, p)]).toEqual([x, 'far'])
+      const out = fix(tubes, found, x, 100, p)
+      expect(out.slice(0, 3)).toEqual(tubes)
+      expect(onBox(found[0], out[3].cx, out[3].cy)).toBe(true)
+      expect(tubeAt(tubes, found, x * p, 100 * p, W, p, 0.5 * p)).not.toBe(2)
+    }
+    expect(label(tubes, found, 57, 100, p)).toEqual([2])
   })
   it('labels a tube the finder never saw, ringed at its top, only from inside a drawn ring', () => {
     // A tall liquid 12 x 120 px the finder missed, a small found tube 3 px to its right, and two more far off.
@@ -245,12 +275,12 @@ describe("what every tap near a spot means (tubeAt given a distance, the grower'
     expect(near(tubes, 110.4, 100, 0.3)).toBe('between')
     expect(near(tubes, 110.4, 100, 0.5)).toBeUndefined()
   })
-  it("answers nothing near the edge of a box whose ring is off, where a neighbour's drawn ring holds the tap", () => {
+  it("answers nothing near the edge of a box whose ring is off, where a neighbour's drawn ring holds the taps off the box", () => {
     // 0.3 px off the box, inside the small tube's drawn ring: that tube; 0.5 px round it, some taps are on the box.
     const [a, b, c] = [tube(30, 50, 50, 150), tube(53, 97, 59, 103), tube(300, 97, 306, 103)]
     expect(near([b, c], 50.3, 100, 0.2, [a, b, c])).toBe(0)
     expect(near([b, c], 50.3, 100, 0.5, [a, b, c])).toBeUndefined()
-    expect(near([b, c], 49.5, 100, 0.3, [a, b, c])).toBe('gone')
+    expect(near([b, c], 49.5, 100, 0.3, [a, b, c])).toBe('far')
   })
 })
 
@@ -341,7 +371,7 @@ describe('labelling taps', () => {
       [113.6, 86],
     ])
       expect(label(tubes, found, x, y)).toEqual([0])
-    expect(label(tubes, found, 115, 86)).toBe('gone')
+    expect(label(tubes, found, 115, 86)).toBe('far')
   })
 })
 

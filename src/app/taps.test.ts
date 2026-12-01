@@ -4,8 +4,9 @@ import { fixTap, labelTap, RING_STROKE_PX, ringShape, tubeAt } from './reader'
 
 // Every tap over seeded layouts, judged by this file's own geometry, never the reader's: a tube is a ring on
 // show, its own pixels its found box or an added ring's disc, and its ring the ellipse the screen draws round
-// it (reader.ringShape) with its line. The finder's boxes stay liquid it saw after their rings come off. A tap
-// means the same while fixing rings and labelling them. Layouts are drawn in CSS pixels and scaled to the photo.
+// it (reader.ringShape) with its line. The finder's boxes stay known after their rings come off, and each owns
+// the taps inside it: there only its own ring, or a disc centred in it, can be meant. A tap means the same
+// while fixing rings and labelling them. Layouts are drawn in CSS pixels and scaled to the photo.
 
 /** The rule's promise of distance, in CSS pixels: a fingertip's slip. */
 const SLIP = 2
@@ -120,30 +121,40 @@ function fixed(tubes: Tube[], found: Tube[], x: number, y: number, width: number
   return k < 0 ? 'add' : k
 }
 
-/** Whether (x, y) is on one of the finder's boxes whose ring is off. */
-const onGone = (tubes: Tube[], found: Tube[], x: number, y: number) => found.some((f) => !tubes.includes(f) && isOn(f, x, y))
+/** The finder's boxes a tap at (x, y) is in: the tubes that own it. */
+const owners = (found: Tube[], x: number, y: number) => found.filter((f) => isOn(f, x, y))
+/** Whether tube t is box `box`'s own: its ring, or a disc centred in it. */
+const owned = (box: Tube, t: Tube) => t === box || (t.r !== undefined && isOn(box, t.cx, t.cy))
 
-/** Every broken promise at one tap meaning `k` (`add` for none, near no ring), as text. */
+/** Every broken promise at one tap meaning `k` (`add` for a new ring there), as text. */
 function broken(tubes: Tube[], found: Tube[], x: number, y: number, width: number, px: number, k: number | string): string[] {
   const out: string[] = []
+  const boxes = owners(found, x, y)
+  // In two of the finder's boxes: nothing.
+  if (boxes.length > 1) return typeof k === 'number' || k === 'add' ? [`in ${boxes.length} boxes, means ${k}`] : []
   const on = tubes.flatMap((t, j) => (isOn(t, x, y) ? [j] : []))
+  if (boxes.length === 1) {
+    // In one: only its own tubes. On one of them alone, that one; on none, a new ring.
+    const mine = on.filter((j) => owned(boxes[0], tubes[j]))
+    if (typeof k === 'number' && !owned(boxes[0], tubes[k])) out.push(`in a box, means ${k}, not the box's own`)
+    if (mine.length === 1 && k !== mine[0]) out.push(`on tube ${mine[0]} alone of the box's, means ${k}`)
+    if (!mine.length && k !== 'add') out.push(`in a box on none of its tubes, means ${k}`)
+    return out
+  }
   const d = tubes.map((t) => gap(t, x, y) / px)
   // On two tubes: neither. On one: that tube.
   if (on.length > 1 && typeof k === 'number') out.push(`on tubes ${on}, means ${k}`)
   if (on.length === 1 && k !== on[0]) out.push(`on tube ${on[0]} alone, means ${k}`)
   if (!on.length) {
-    // Off every tube: a tube only within its ring and off the boxes whose rings are off, a new ring only within none.
+    // Off every tube: a tube only within its ring, a new ring only within none.
     const ring = tubes.map((t) => within(pastRing(t, x, y, width, px)))
-    const gone = onGone(tubes, found, x, y)
     if (typeof k === 'number' && ring[k] === 'out') out.push(`means ${k} outside its ring`)
-    if (typeof k === 'number' && gone) out.push(`means ${k} from a box whose ring is off`)
     if (k === 'add' && ring.some((r) => r === 'in')) out.push(`adds a ring within ring ${ring.indexOf('in')}`)
     if (k !== 'add' && ring.every((r) => r === 'out')) out.push(`means ${k} within no ring`)
-    // Within the ring of the tube clearly nearest, more than a slip nearer than any other: that tube, or on a box
-    // whose ring is off, nothing.
+    // Within the ring of the tube clearly nearest, more than a slip nearer than any other: that tube.
     const [a, b] = tubes.map((_, j) => j).sort((p, q) => d[p] - d[q])
     const clear = b === undefined || d[b] - d[a] > SLIP + 0.01
-    if (clear && ring[a] === 'in' && k !== (gone ? 'gone' : a)) out.push(`means ${k}, not ${gone ? 'gone' : a} from ${d[a]} px`)
+    if (clear && ring[a] === 'in' && k !== a) out.push(`means ${k}, not ${a} from ${d[a]} px`)
   }
   return out
 }
@@ -237,7 +248,7 @@ const odd: [string, Box[]][] = [
 ]
 
 describe('a tap, over seeded layouts and odd ones, at 360 to 960 px on 960 and 1400 px photos', () => {
-  it('means the tube it is on, never two, a tube only within its ring and off boxes whose rings are off, a new ring only within none, and no other tube a slip away', () => {
+  it("means only a box's own tube inside it and a new ring on none of them, never two, off every box a tube only within its ring and a new ring only within none, and no other tube a slip away", () => {
     const failures: string[] = []
     const cases: [string, (S: number) => Box[]][] = [...odd.map(([n, b]): [string, (S: number) => Box[]] => [n, () => b]), ...Array.from({ length: 24 }, (_, i): [string, (S: number) => Box[]] => [`seed ${i}`, (S) => layout(i, S)])]
     for (const [c, [name, boxes]] of cases.entries())
@@ -323,6 +334,18 @@ describe('fixing rings on normal photos by finger-sized taps', () => {
           const does = new Set(round.map(([dx, dy]) => String(fixed(tubes, found, x + dx * px, y + dy * px, S * px, px))))
           return does.size === 1 ? [...does][0] : `unsure (${[...does]})`
         }
+        /**
+         * The spot on ring k's own pixels nearest its middle, half a CSS px apart, where a finger takes it off: the
+         * middle, unless another of the finder's boxes is within a slip of it.
+         */
+        const onRing = (k: number): [number, number] => {
+          const t = tubes[k]
+          const [mx, my] = middle(t)
+          const spots: [number, number][] = []
+          for (let x = Math.floor(t.x0 / px); x <= t.x1 / px; x += 0.5) for (let y = Math.floor(t.y0 / px); y <= t.y1 / px; y += 0.5) if (isOn(t, x * px, y * px)) spots.push([x * px, y * px])
+          spots.sort((a, b) => Math.hypot(a[0] - mx, a[1] - my) - Math.hypot(b[0] - mx, b[1] - my))
+          return finger(mx, my) === String(k) ? [mx, my] : (spots.find(([x, y]) => finger(x, y) === String(k)) ?? [mx, my])
+        }
         /** Taps (x, y) expecting `want`; then checks that only the tube meant changed, nothing taken off came back, and no tube has two rings. */
         const tap = (x: number, y: number, want: string, what: string) => {
           const does = finger(x, y)
@@ -349,7 +372,7 @@ describe('fixing rings on normal photos by finger-sized taps', () => {
           if (roll < 0.15 && undo.length) tubes = undo.pop()!
           else if (roll < 0.55 && tubes.length) {
             const k = Math.floor(r() * tubes.length)
-            ok = tap(...middle(tubes[k]), String(k), `taking off ring ${k}`)
+            ok = tap(...onRing(k), String(k), `taking off ring ${k}`)
           } else if (bare.length) {
             const [x0, y0, x1, y1] = truth[bare[Math.floor(r() * bare.length)]]
             ok = tap(((x0 + x1) / 2 + (r() - 0.5) * 2) * px, ((y0 + y1) / 2 + (r() - 0.5) * 2) * px, 'add', `adding a ring at (${(x0 + x1) / 2}, ${(y0 + y1) / 2})`)
@@ -359,7 +382,7 @@ describe('fixing rings on normal photos by finger-sized taps', () => {
         // Then to the end: every stray off, every tube ringed, once.
         for (let k = tubes.length - 1; k >= 0 && failures.length < 5; k--) {
           const i = sitsOn(tubes[k])
-          if (i < 0 || i >= truth.length) tap(...middle(tubes[k]), String(k), `taking off stray ring ${k}`)
+          if (i < 0 || i >= truth.length) tap(...onRing(k), String(k), `taking off stray ring ${k}`)
         }
         truth.forEach(([x0, y0, x1, y1], i) => {
           if (failures.length < 5 && !tubes.some((t) => sitsOn(t) === i)) tap(((x0 + x1) / 2) * px, ((y0 + y1) / 2) * px, 'add', `ringing tube ${i}`)
@@ -386,9 +409,9 @@ function around(q: Liquid, g0 = 0, g1 = 1): Box {
 
 /**
  * A rack for one seed: 4 to 10 tubes in a row, sometimes tilted, each liquid turned with the row; from 4 to 24
- * px wide, one of them 60 to 120 px tall; 1 to 20 px apart. And what the finder made of it: a box round each
- * liquid, but some tubes missed, some found only at the top, sometimes two side by side found as one box, and
- * flecks on the paper.
+ * px wide, one of them 60 to 120 px tall, often with a small one 1 to 5 px from it; others 1 to 20 px apart.
+ * And what the finder made of it: a box round each liquid, but some tubes missed, some found only at the top,
+ * sometimes two side by side found as one box, and flecks on the paper.
  */
 function rack(seed: number): { liquid: Liquid[]; boxes: Box[] } {
   const r = random(seed)
@@ -396,11 +419,12 @@ function rack(seed: number): { liquid: Liquid[]; boxes: Box[] } {
   const n = Math.floor(between(4, 11))
   const a = r() < 0.4 ? between(-0.25, 0.25) : 0
   const tall = Math.floor(r() * n)
+  const small = r() < 0.6 ? tall + (tall + 1 < n ? 1 : -1) : -1
   const liquid: Liquid[] = []
   for (let i = 0, along = 20; i < n; i++) {
-    const w = r() < 0.3 ? between(4, 8) : between(8, 24)
+    const w = i === small || r() < 0.3 ? between(4, 8) : between(8, 24)
     const l = i === tall ? between(60, 120) : w * between(1, 4)
-    if (i) along += liquid[i - 1].w / 2 + between(1, 20) + w / 2
+    if (i) along += liquid[i - 1].w / 2 + (i === small || i - 1 === small ? between(1, 5) : between(1, 20)) + w / 2
     liquid.push({ cx: along * Math.cos(a), cy: 150 + along * Math.sin(a), w, l, a })
   }
   const boxes = liquid.flatMap((q) => (r() < 0.15 ? [] : r() < 0.15 ? [around(q, 0, 0.4)] : [around(q)]))
@@ -416,10 +440,14 @@ function rack(seed: number): { liquid: Liquid[]; boxes: Box[] } {
   return { liquid, boxes }
 }
 
-describe('who owns a tap on liquid, through taps that take rings off, add them and Undo', () => {
-  it("labels only a ring whose own pixels hold the tap where the finder saw a tube, else only a ring drawn round the tap; takes off rings the same way", () => {
+/** How many racks the ownership test taps: OWNERSHIP_SEEDS for a wide run, else 40. */
+const RACKS = Number(process.env.OWNERSHIP_SEEDS) || 40
+
+describe('who owns a tap, through taps that take rings off, add them, add them back and Undo', () => {
+  it("means inside one of the finder's boxes only its ring or a ring centred in it, else nothing or a new ring there; in two boxes nothing; off every box a ring only on it or within its drawn ring", () => {
     const failures: string[] = []
-    for (let seed = 0; seed < 40 && failures.length < 5; seed++)
+    let taps = 0
+    for (let seed = 0; seed < RACKS && failures.length < 5; seed++)
       for (const { S, px } of views(seed)) {
         const r = random(2000 + seed)
         const { liquid, boxes } = rack(seed)
@@ -428,43 +456,66 @@ describe('who owns a tap on liquid, through taps that take rings off, add them a
         let tubes = found
         const undo: Tube[][] = []
         const name = `seed ${seed}, ${S} px, photo ${Math.round(width)}`
-        /** Whether a tap at (x, y) may mean tube k, at `stage`; if not, why, as a failure. */
-        const owns = (stage: string, k: number, x: number, y: number) => {
-          if (isOn(tubes[k], x, y)) return true
-          const saw = found.some((f) => isOn(f, x, y))
-          if (!saw && within(pastRing(tubes[k], x, y, width, px)) !== 'out') return true
-          failures.push(`${name}: ${stage} ring ${k} from (${(x / px).toFixed(2)}, ${(y / px).toFixed(2)}), ${saw ? "on a finder's box but off its own pixels" : 'outside its drawn ring'}`)
+        /**
+         * Whether a tap at (x, y) may do `does` at `stage`: mean tube k (its index), add a ring (`add`), or nothing
+         * (why); if not, why, as a failure. Judged by who owns the tap only, never by what a ring covers.
+         */
+        const allowed = (stage: string, does: number | string, x: number, y: number) => {
+          taps++
+          const own = owners(found, x, y)
+          const k = typeof does === 'number' ? does : -1
+          const why =
+            own.length > 1
+              ? (k >= 0 || does === 'add') && `in ${own.length} boxes`
+              : own.length === 1
+                ? k >= 0 && !owned(own[0], tubes[k]) && "in a box that isn't its own"
+                : k >= 0 && !isOn(tubes[k], x, y) && within(pastRing(tubes[k], x, y, width, px)) === 'out' && 'off every box, outside its drawn ring'
+          if (!why) return true
+          failures.push(`${name}: ${stage} ${does} at (${(x / px).toFixed(2)}, ${(y / px).toFixed(2)}), ${why}`)
           return false
         }
         const onLiquid = (): [number, number] => {
           const [x, y] = spot(liquid[Math.floor(r() * liquid.length)], r(), r())
           return [x * px, y * px]
         }
+        /** A spot in one of the finder's boxes, or up to 2 px round it. */
+        const onBox = (): [number, number] => {
+          const b = found[Math.floor(r() * found.length)]
+          return [b.x0 - 2 * px + (b.x1 - b.x0 + 4 * px) * r(), b.y0 - 2 * px + (b.y1 - b.y0 + 4 * px) * r()]
+        }
         steps: for (let step = 0; step < 20; step++) {
           const roll = r()
           if (roll < 0.15 && undo.length) tubes = undo.pop()!
-          else {
-            // A tap inside a ring as drawn, to take it off, or on any tube's liquid, to ring it.
+          else if (roll < 0.3) {
+            // A disc dropped on liquid as big as it likes, over whatever is there: the rule must hold whatever
+            // the rings are, not only for those fixTap cuts back clear of the others.
+            const [x, y] = onLiquid()
+            undo.push(tubes)
+            tubes = [...tubes, { x0: x, y0: y, x1: x, y1: y, cx: x, cy: y, r: (2 + 13 * r()) * px }]
+          } else {
+            // A tap inside a ring as drawn, to take it off; in a box whose ring is off, to ring it again; or on
+            // any tube's liquid.
             let [x, y] = onLiquid()
-            if (roll < 0.5 && tubes.length) {
+            const off = found.filter((f) => !tubes.includes(f))
+            if (roll < 0.55 && tubes.length) {
               const e = ringShape(tubes[Math.floor(r() * tubes.length)], width)
               const [t, d] = [r() * 2 * Math.PI, Math.sqrt(r())]
               ;[x, y] = [e.cx + (e.rx + (RING_STROKE_PX / 2) * px) * d * Math.cos(t), e.cy + (e.ry + (RING_STROKE_PX / 2) * px) * d * Math.sin(t)]
-            }
-            const after = fixTap(tubes, found, x, y, width, px)
-            if (typeof after === 'string') continue
-            const k = tubes.findIndex((t) => !after.includes(t))
-            if (k >= 0 && !owns('takes off', k, x, y)) break steps
+            } else if (roll < 0.75 && off.length) [x, y] = middle(off[Math.floor(r() * off.length)])
+            const does = fixed(tubes, found, x, y, width, px)
+            if (!allowed('fixing', does, x, y)) break steps
+            if (typeof does === 'string' && does !== 'add') continue
             undo.push(tubes)
-            tubes = after
+            tubes = fixTap(tubes, found, x, y, width, px) as Tube[]
           }
-          for (let probe = 0; probe < 30; probe++) {
-            const [x, y] = onLiquid()
+          for (let probe = 0; probe < 40; probe++) {
+            const [x, y] = probe % 2 ? onLiquid() : onBox()
             const out = labelTap(tubes, found, [], x, y, width, px)
-            if (typeof out !== 'string' && !owns('labels', out[0], x, y)) break steps
+            if (!allowed('labelling', typeof out === 'string' ? out : out[0], x, y) || !allowed('fixing', fixed(tubes, found, x, y, width, px), x, y)) break steps
           }
         }
       }
+    if (process.env.OWNERSHIP_SEEDS) console.log(`ownership: ${RACKS} racks, ${taps} taps checked`)
     expect(failures.slice(0, 5)).toEqual([])
-  }, 300_000)
+  }, 600_000)
 })

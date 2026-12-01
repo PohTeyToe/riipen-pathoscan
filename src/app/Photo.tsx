@@ -21,10 +21,10 @@ export const ringsNote = (n: number) =>
 /** What the screen says after a tap that changed nothing at a stage: why, and what to do instead. */
 export const missNote = (miss: Miss, stage: 'rings' | 'label') =>
   ({
-    two: 'That spot is on two tubes. Tap where only one is.',
-    between: 'That tap was between two tubes. Tap the middle of one.',
-    far: 'That tap was on no ring. Tap the middle of a tube.',
-    gone: stage === 'rings' ? 'A tube you took off is there. Tap the middle of a tube.' : 'A tube you took off is there. Tap the middle of a ring, or Back to ring it.',
+    two: stage === 'rings' ? 'That spot is on two tubes. Tap where only one is.' : 'That spot is on two tubes. Tap the middle of one ring.',
+    between: 'That tap was between two rings. Tap the middle of one.',
+    // Only while labelling: while fixing, a tap on no ring adds one.
+    far: 'That spot is on no ring. Tap the middle of a ring, or tap Back to add one there.',
   })[miss]
 
 interface Props {
