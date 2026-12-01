@@ -321,40 +321,70 @@ async function newRun(page: Page, field: string) {
  */
 const arm = (page: Page) => expect.poll(async () => (await page.clock.runFor(1100), page.locator('[data-arming]').count())).toBe(0)
 
+const browserName = (page: Page) => page.context().browser()!.browserType().name()
+
 /**
- * What a grower needs of the guide step on screen, at the page's size. Nothing is off to the side and the page itself
- * doesn't scroll: a step taller than the screen scrolls on its own, above the actions, and only once its picture has
- * shrunk to its 6rem. The main button, and the timer on a timer step once scrolled to, are wholly on the screen and
- * clear of the actions. With `fits`, the step fits with no scrolling at all.
+ * What a grower needs of the guide step on screen, at the page's size. The step fills the screen below the new
+ * version bar, if that shows, down to the bottom of the screen; nothing is off to the side and the page itself doesn't
+ * scroll. A step taller than that scrolls on its own, above the actions, and only once its picture has shrunk to its
+ * 6rem. The main button is wholly on the screen, and so is the timer on a timer step, clear of the actions: with no
+ * scrolling, or with the step scrolled to its end. With `fits`, the step fits with no scrolling at all. With `byHand`,
+ * a step that scrolls is scrolled as a person would, with the wheel over it and with Tab, Home and End.
  */
-async function checkStep(page: Page, at: string, { fits = false } = {}) {
+async function checkStep(page: Page, at: string, { fits = false, byHand = false } = {}) {
   const got = await page.evaluate(() => {
-    const box = (e: Element) => e.getBoundingClientRect()
+    const box = (e: Element) => e.getBoundingClientRect().toJSON() as DOMRect
     const body = document.querySelector('main.body')!
-    const actions = document.querySelector('.actions')!
     const timer = body.querySelector('.timer')
-    timer?.scrollIntoView({ block: 'nearest' })
+    const actions = document.querySelector('.actions')!
+    body.scrollTop = 0
+    const top = { body: box(body).top, timer: timer && box(timer) }
+    body.scrollTop = body.scrollHeight
+    const end = { scrolled: body.scrollTop, timer: timer && box(timer) }
+    body.scrollTop = 0
     return {
-      screen: { top: 0, bottom: innerHeight, left: 0, right: innerWidth },
+      screen: { width: innerWidth, height: innerHeight },
       pageScrolls: [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight],
       sideways: body.scrollWidth - body.clientWidth,
       scrolls: body.scrollHeight - body.clientHeight,
       sixRem: 6 * parseFloat(getComputedStyle(document.documentElement).fontSize),
       picture: box(body.querySelector('.picture')!).height,
-      body: box(body).top,
-      actions: box(actions).top,
-      main: box(actions.querySelector('.btn:not(.ghost)')!).toJSON() as DOMRect,
-      timer: timer && (box(timer).toJSON() as DOMRect),
+      actions: box(actions),
+      main: box(actions.querySelector('.btn:not(.ghost)')!),
+      top,
+      end,
     }
   })
   expect(got.pageScrolls, `${at}: the page scrolls`).toEqual([0, 0])
+  expect(got.actions.bottom, `${at}: the step doesn't reach the bottom of the screen`).toBeCloseTo(got.screen.height, 0)
   expect(got.sideways, `${at}: the step scrolls sideways`).toBeLessThanOrEqual(0)
   if (fits) expect(got.scrolls, `${at}: the step is taller than the screen`).toBeLessThanOrEqual(0)
   expect(got.picture, `${at}: the picture`).toBeGreaterThanOrEqual(got.sixRem - 0.5)
   if (got.scrolls > 0) expect(got.picture, `${at}: the step scrolls before its picture has shrunk`).toBeLessThanOrEqual(got.sixRem + 0.5)
-  const within = (b: DOMRect, top: number, bottom: number) => b.top >= top - 0.5 && b.bottom <= bottom + 0.5 && b.left >= 0 && b.right <= got.screen.right
-  expect(within(got.main, got.actions, got.screen.bottom), `${at}: the main button is off the screen`).toBe(true)
-  if (got.timer) expect(within(got.timer, got.body, got.actions), `${at}: the timer can't be scrolled clear of the actions`).toBe(true)
+  const clear = (b: DOMRect | null) => !b || (b.top >= got.top.body - 0.5 && b.bottom <= got.actions.top + 0.5 && b.left >= 0 && b.right <= got.screen.width)
+  expect(got.main.top >= got.actions.top && got.main.bottom <= got.screen.height + 0.5 && got.main.right <= got.screen.width, `${at}: the main button is off the screen`).toBe(true)
+  expect(clear(got.top.timer) || clear(got.end.timer), `${at}: the timer is under the actions however far the step is scrolled`).toBe(true)
+  const body = page.locator('main.body')
+  if (got.scrolls <= 0) return expect(body, `${at}: Tab stops on a step that doesn't scroll`).not.toHaveAttribute('tabindex')
+  if (!byHand) return
+
+  // Within a pixel and a half: Chromium can stop a fraction of a pixel short of where a script scrolled to.
+  const scrolled = () => body.evaluate((el) => el.scrollTop)
+  // Playwright's mobile WebKit has no wheel, and none of its browsers can swipe: the wheel stands in for a finger in Chromium.
+  if (browserName(page) === 'chromium') {
+    await page.mouse.move(got.screen.width / 2, (got.top.body + got.actions.top) / 2)
+    await page.mouse.wheel(0, got.scrolls + 100)
+    await expect.poll(scrolled, { message: `${at}: the wheel doesn't scroll the step to its end` }).toBeGreaterThanOrEqual(got.end.scrolled - 1.5)
+    await page.mouse.wheel(0, -got.scrolls - 100)
+    await expect.poll(scrolled, { message: `${at}: the wheel doesn't scroll the step back` }).toBeLessThanOrEqual(1.5)
+  }
+  await tabTo(page, body)
+  await expect(body).toHaveAccessibleName((await page.locator('main h1').textContent())!)
+  expect(await body.evaluate((el) => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle), `${at}: no ring on the step Tab reached`).toBe('solid')
+  await page.keyboard.press('End')
+  await expect.poll(scrolled, { message: `${at}: End doesn't scroll the step` }).toBeGreaterThanOrEqual(got.end.scrolled - 1.5)
+  await page.keyboard.press('Home')
+  await expect.poll(scrolled, { message: `${at}: Home doesn't scroll the step` }).toBeLessThanOrEqual(1.5)
 }
 
 /** The guide steps on screen now, and the screen after Start timer on a timer step, checked by `check`. Ends on the Photo screen. */
@@ -366,8 +396,9 @@ async function walkGuide(page: Page, check: (at: string) => Promise<void>) {
     if (await page.getByRole('button', { name: 'Start timer' }).isVisible()) {
       await page.getByRole('button', { name: 'Start timer' }).click()
       await expect(page.getByRole('button', { name: 'Done' })).toBeVisible()
-      await check(`step ${i}, its timer started`)
+      // Once Done takes a tap: while it waits, Tab in WebKit goes nowhere.
       await arm(page)
+      await check(`step ${i}, its timer started`)
     }
     await page.getByRole('button', { name: 'Done' }).click()
   }
@@ -418,34 +449,44 @@ for (const [width, height] of [
     await toPhoto(page, 'iPhone')
   })
 
-// Phones 375 and 390 wide at every 20 px of height from 540 (an SE in Safari) to 940, a Pro Max, two small
-// Androids, a phone on its side, and an iPhone 14 in Safari with its text made 125% and 150% as large. Widest and
-// tallest first, since WebKit here lays a page out again for a larger screen only once it reloads.
-const sizes = [
-  { width: 844, height: 390 },
-  { width: 430, height: 932 },
-  ...[390, 375].flatMap((width) => Array.from({ length: 21 }, (_, i) => ({ width, height: 940 - 20 * i }))),
-  { width: 360, height: 740 },
+// Phones 375 and 390 wide from 940 px tall down to 540 (an SE in Safari), every 20 px and every 10 from 640 to 760
+// where the spacing changes; a Pro Max, two small Androids, a phone on its side, and an iPhone 14 in Safari with its
+// text made 125% and 150% as large. With `fits`, every step fits with no scrolling, as the README says. With `byHand`,
+// a step that scrolls is scrolled as a person would: on a phone on its side, an SE in Safari, and with large text.
+const heights = [...new Set([...Array.from({ length: 21 }, (_, i) => 940 - 20 * i), ...Array.from({ length: 13 }, (_, i) => 760 - 10 * i)])].sort((a, b) => b - a)
+const sizes: { width: number; height: number; text?: number; fits?: boolean; byHand?: boolean }[] = [
+  { width: 844, height: 390, byHand: true },
+  { width: 430, height: 932, fits: true },
+  ...[390, 375].flatMap((width) => heights.map((height) => ({ width, height, fits: height >= 660, byHand: width === 375 && height === 540 }))),
+  { width: 360, height: 740, fits: true },
   { width: 360, height: 640 },
   { width: 390, height: 664, text: 125 },
-  { width: 390, height: 664, text: 150 },
+  { width: 390, height: 664, text: 150, byHand: true },
 ]
 
-test('at every phone size, each guide step shows its timer and main button clear of the actions, scrolled to if the step is taller than the screen', async ({ page }) => {
-  test.setTimeout(240_000)
-  await page.goto('/app.html')
-  await newRun(page, 'Sizes')
-  await walkGuide(page, async (at) => {
-    for (const { width, height, text = 100 } of sizes) {
-      const was = page.viewportSize()!
-      await page.setViewportSize({ width, height })
-      if (width > was.width || height > was.height) await page.reload()
-      await page.locator('.actions').waitFor()
-      await page.evaluate((text) => (document.documentElement.style.fontSize = `${text}%`), text)
-      await checkStep(page, `${at}, ${width} x ${height}${text === 100 ? '' : `, text at ${text}%`}`)
+for (const bar of [false, true])
+  test(`at every phone size${bar ? ', under the new version bar,' : ''} each guide step shows its timer and main button clear of the actions, and one taller than the screen scrolls by hand`, async ({ page }) => {
+    test.setTimeout(180_000)
+    await page.goto('/app.html')
+    await expect(page.getByText('No runs yet.')).toBeVisible()
+    if (bar) {
+      // A run a newer version saved: from then on the page offers Reload in the bar.
+      const newer = { schema: 99, id: 'newer', field: 'Newer', createdAt: Date.now() }
+      await storeRaw(page, newer)
+      await page.reload()
+      await expect(page.getByRole('status')).toContainText('New version ready.')
     }
+    await newRun(page, 'Sizes')
+    let textNow = 100
+    await walkGuide(page, async (at) => {
+      for (const { width, height, text = 100, fits = false, byHand = false } of sizes) {
+        await page.setViewportSize({ width, height })
+        if (text !== textNow) await page.evaluate((text) => (document.documentElement.style.fontSize = `${text}%`), (textNow = text))
+        await checkStep(page, `${at}, ${width} x ${height}${text === 100 ? '' : `, text at ${text}%`}`, { fits: fits && !bar, byHand })
+      }
+      if (bar) await expect(page.getByRole('status')).toBeVisible()
+    })
   })
-})
 
 /**
  * A finger's two taps on the middle of `target`, `ms` apart on the page's paused clock. The second comes once

@@ -5,7 +5,8 @@ import { defineConfig, devices } from '@playwright/test'
 // Each project has its own build and server: the new-version test rebuilds its project's build under that
 // project's server, which must not reach the other project's pages while they run.
 const projects = [
-  { name: 'chromium', device: devices['Pixel 7'], port: 5112, dist: 'dist', build: 'npm run build' },
+  // No smooth scrolling: here a wheel or key scroll in Chromium can stall a pixel in, partway through its animation.
+  { name: 'chromium', device: { ...devices['Pixel 7'], launchOptions: { args: ['--disable-smooth-scrolling'] } }, port: 5112, dist: 'dist', build: 'npm run build' },
   // An iPhone 14 in Safari: 390 x 664, the part of its screen Safari's bars leave the page.
   { name: 'webkit-iphone', device: devices['iPhone 14'], port: 5113, dist: 'dist-webkit', build: 'npx vite build --outDir dist-webkit' },
 ]
