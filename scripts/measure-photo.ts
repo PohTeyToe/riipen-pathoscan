@@ -1,5 +1,5 @@
-// Runs the page's own code on any photo of a run and prints what each reader sees. Used for the
-// PathoScan case-study measurement in the README; the photo itself is not in this repo.
+// Runs the page's own code on any photo of a run and prints what each reader sees. Photos you
+// measure with it stay outside this repo.
 //   npm run measure -- <photo> [labels comma-separated, left to right] [discs "x:y:r;x:y:r;..."]
 // With discs, it reads those spots (the page's "Place tubes by hand") instead of finding the liquid.
 import evalData from '../data/eval.json'

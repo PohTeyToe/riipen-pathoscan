@@ -7,7 +7,6 @@ data/private/
 .env
 .env.*
 *.tsbuildinfo
-REVIEW.md
 
 .vercel
 PRODUCT.md

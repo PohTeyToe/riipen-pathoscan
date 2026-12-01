@@ -1,8 +1,8 @@
-// The README's check of PathoScan's published greenhouse photo (case-study PDF, page 4, 810x296 px). The
+// The demo page's check of PathoScan's published greenhouse photo (case-study PDF, page 4, 810x296 px). The
 // photo is not in this repo: extract it from https://www.pathoscan.com/s/PathoScan-Greenhouse-Trial-Case-Study-1.pdf
 // and pass its path. Reads the ten tube tips at hand-placed spots (the page's "Place tubes by hand"), then
 // repeats the read at 27 placements (radius 3, 4 or 5 px, shifted up to 2 px) to see which results hold.
-// Writes the numbers (not the photo) to data/case-study.json, which the README and the page quote. A spot
+// Writes the numbers (not the photo) to data/case-study.json, which the page charts. A spot
 // where no liquid colour is found counts as not measured; the centre placement must measure all ten, since
 // the page plots each one.
 //   npx tsx scripts/case-study-check.ts <photo.png>
