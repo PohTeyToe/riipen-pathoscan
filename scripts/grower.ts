@@ -1,9 +1,9 @@
 // What a grower does on the Photo screen (src/app/Photo.tsx) to get one labelled ring on each tube, for the
 // scripts that run the app's photo path in Chromium: they load this into the page and pass it the reader they
 // read with. Every tap goes through the app's own reader.fixTap and reader.labelTap, so what a tap does is
-// never decided here. Only the grower's eye and finger are here. The eye: which ring sits on which tube, the
-// one a tap on the tube's point would take off. The finger: a tap lands up to FINGER_PX from where it aims,
-// so a tap only counts if it does the same anywhere that close; where none does, the photo fails, saying why.
+// never decided here. Only the grower's eye and finger are here. The eye: which ring sits on which tube
+// (seen, below). The finger: a tap lands up to FINGER_PX from where it aims, so a tap only counts if it does
+// the same anywhere that close; where none does, the photo fails, saying why.
 import type { Region } from '../src/lib/find'
 import type { Tube } from '../src/app/reader'
 
@@ -39,15 +39,25 @@ export function grower(reader: Reader, width: number) {
     const [rx, ry] = [e.rx + (reader.RING_STROKE_PX / 2) * px, e.ry + (reader.RING_STROKE_PX / 2) * px]
     return { x0: e.cx - rx, x1: e.cx + rx, y0: e.cy - ry, y1: e.cy + ry, cx: e.cx, cy: e.cy }
   }
-  /** The tube whose ring a tap at p would take off, or -1: the ring the tube at p has. */
-  const ringOn = (tubes: Tube[], p: Point) => {
-    const k = reader.tubeAt(tubes, ...p, px, 'fix')
-    return typeof k === 'number' && tubes[k].ring ? k : -1
+  /**
+   * The ring the grower sees on each tube, or -1 for none: the ring a tap on the tube's point would take off.
+   * Failing that, the ring a tap there would label, if no other tube has that ring by the first test: the finder
+   * can find only the top of a bright tube's liquid, and the ring drawn there is still that tube's ring.
+   */
+  const seen = (tubes: Tube[], pts: Point[]) => {
+    const on = pts.map((p) => {
+      const k = reader.tubeAt(tubes, ...p, px, 'fix')
+      return typeof k === 'number' && tubes[k].ring ? k : -1
+    })
+    return pts.map((p, j) => {
+      const k = on[j] < 0 ? reader.tubeAt(tubes, ...p, px, 'label') : on[j]
+      return typeof k === 'number' && (k === on[j] || !on.includes(k)) ? k : -1
+    })
   }
   /** Tube k's ring as the screen numbers it: its place among the rings, from 1. */
   const ringNo = (tubes: Tube[], k: number) => tubes.slice(0, k).filter((t) => t.ring).length + 1
   return {
-    ringOn,
+    seen,
     ringNo,
     /**
      * Fixing the rings, from the tubes the finder found: a tap on each ring that sits on no tube, or on two,
@@ -60,7 +70,7 @@ export function grower(reader: Reader, width: number) {
       let tubes = reader.tubesOf(found)
       let [removed, added] = [0, 0]
       for (let taps = 0; taps <= found.length + 3 * pts.length; taps++) {
-        const own = pts.map((p) => ringOn(tubes, p))
+        const own = seen(tubes, pts)
         const bad = tubes.flatMap((t, k) => (t.ring && own.filter((o) => o === k).length !== 1 ? [k] : []))
         if (bad.length) {
           // The first of them a finger can take off: taking one off can free a spot on a ring beside it.
@@ -94,7 +104,7 @@ export function grower(reader: Reader, width: number) {
      * screen would then show a label on the wrong tube or keep its button off.
      */
     label(tubes: Tube[], pts: Point[]): number[] | string {
-      const own = pts.map((p) => ringOn(tubes, p))
+      const own = seen(tubes, pts)
       if (own.includes(-1)) return `tube ${own.indexOf(-1) + 1} has no ring`
       let order: number[] = []
       for (const [j, p] of pts.entries()) {

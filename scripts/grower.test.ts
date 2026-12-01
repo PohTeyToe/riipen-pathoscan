@@ -40,6 +40,13 @@ describe("the grower's taps", () => {
     expect(fixRings(rings, pts)).toEqual({ tubes: reader.tubesOf(rings), removed: 0, added: 0 })
     expect(label(reader.tubesOf(rings), pts)).toEqual([0, 1, 2, 3, 4])
   })
+  it("leaves a ring on the top of a tube's liquid, though a tap on the tube's point is past where it takes the ring off", () => {
+    // The finder found only the top of the second tube's liquid: its point is 7 px below the box.
+    const rings = [40, 140, 240].map((x) => box(x - 9, 80, x + 9, 110))
+    const pts = [at(40, 95), at(140, 117), at(240, 95)]
+    expect(fixRings(rings, pts)).toEqual({ tubes: reader.tubesOf(rings), removed: 0, added: 0 })
+    expect(label(reader.tubesOf(rings), pts)).toEqual([0, 1, 2])
+  })
 })
 
 describe("the grower's finger: every tap does the same within 2 CSS px of where it lands, or the photo fails", () => {
