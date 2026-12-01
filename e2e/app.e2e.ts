@@ -1680,63 +1680,69 @@ const zoomButton = (page: Page) => page.getByRole('button', { name: 'Zoom in' })
 const zoomedBox = (page: Page) => page.getByRole('group', { name: 'Photo, zoomed in' })
 
 /**
- * A wide shot: ten liquids 9 x 14 CSS px, 5 px apart, small on a 390 px phone. `slip` taps a finger's slip off
- * tube k toward its neighbour, `d` CSS px on screen from its box, at the zoom on screen now. A click lands on a
- * whole CSS px, so it lands on the one at or just short of that point, on the tube's side.
+ * A wide shot: ten liquids 9 x 14 CSS px, 5 px apart, small on a 390 px phone. `between` taps a spot beside tube
+ * k, toward its neighbour, that a finger's slip at fit takes as near the neighbour: between two rings. `zoomedOnly`
+ * taps one that is between two rings at fit but means tube k zoomed in, where a finger covers half as much of the
+ * photo. Each spot is on a whole CSS px of the screen, as a click lands, level with the tube's middle.
  */
 async function wideShot(page: Page, field: string) {
   await onPhone(page, field, drawnPhoto(Array.from({ length: 10 }, (_, i) => ({ x: 60 + 14 * i, y: 100, w: 9, h: 14 }))))
   await count(page, 10)
-  const [size, boxes] = [await photoSize(page), await foundBoxes(page)]
-  const slip = async (k: number, d: number) => {
-    const b = boxes[k]
-    const point = async () => {
-      const svg = (await page.locator('.shot svg').boundingBox())!
-      const s = svg.width / size[0]
-      return [svg.x + (k ? b.x0 * s - d : b.x1 * s + d), svg.y + b.cy * s]
+  const [size, boxes, fit] = [await photoSize(page), await foundBoxes(page), await cssPx(page)]
+  const [slip, zoom] = [2 * fit, 2] // reader.SLIP_PX at fit, and reader.ZOOM
+  /** How much nearer tube k's box than its neighbour's a tap between them at photo x is. */
+  const nearer = (k: number, x: number) => (k ? x - boxes[k - 1].x1 - (boxes[k].x0 - x) : boxes[1].x0 - x - (x - boxes[0].x1))
+  const beside = async (k: number, spot: (nearer: number) => boolean) => {
+    // Zoomed in, the photo's box is first scrolled to put tube k in its middle.
+    const [shot, b] = [page.locator('.shot'), boxes[k]]
+    const [svg, view] = [(await page.locator('.shot svg').boundingBox())!, (await shot.boundingBox())!]
+    await shot.evaluate((el, [dx, dy]) => el.scrollBy(dx, dy), [svg.x + (b.cx * svg.width) / size[0] - view.x - view.width / 2, svg.y + (b.cy * svg.width) / size[0] - view.y - view.height / 2])
+    const now = (await page.locator('.shot svg').boundingBox())!
+    const s = size[0] / now.width
+    // Out from tube k's box toward its neighbour, a CSS px at a time.
+    for (let i = 0; i < 30; i++) {
+      const x = k ? Math.floor(now.x + b.x0 / s) - i : Math.ceil(now.x + b.x1 / s) + i
+      const at = (x - now.x) * s
+      if ((k ? at < b.x0 : at > b.x1) && spot(nearer(k, at))) return page.mouse.click(x, Math.round(now.y + b.cy / s))
     }
-    // Zoomed in, the photo's box is first scrolled to put that point in its middle.
-    const [shot, [x, y]] = [page.locator('.shot'), await point()]
-    const view = (await shot.boundingBox())!
-    await shot.evaluate((el, [dx, dy]) => el.scrollBy(dx, dy), [x - view.x - view.width / 2, y - view.y - view.height / 2])
-    const [sx, sy] = await point()
-    await page.mouse.click(k ? Math.ceil(sx) : Math.floor(sx), Math.round(sy))
+    throw new Error(`no such spot beside tube ${k + 1}`)
   }
-  /** Half a CSS px past the middle of the gap between tube k and its neighbour on screen at fit: a slip lands within half a px of the middle. */
-  const fitSlip = (k: number) => (k ? boxes[k].x0 - boxes[k - 1].x1 : boxes[1].x0 - boxes[0].x1) / (2 * (size[0] / 390)) + 0.5
-  return { slip, fitSlip }
+  return {
+    between: (k: number) => beside(k, (d) => d < slip),
+    zoomedOnly: (k: number) => beside(k, (d) => d >= slip / zoom && d < slip),
+  }
 }
 
-test('a wide shot of small tubes: at fit a slip toward a neighbour is refused and says to zoom in, and zoomed in the same slip on screen takes a ring off and labels every tube', async ({ page }) => {
-  const { slip, fitSlip } = await wideShot(page, 'Wide shot')
+test('a wide shot of small tubes: beside each tube, a tap a slip takes between two rings at fit says to zoom in, and zoomed in a tap that means the tube only there takes its ring off and labels it', async ({ page }) => {
+  const { between, zoomedOnly } = await wideShot(page, 'Wide shot')
   const note = page.getByRole('status')
   const zoom = zoomButton(page)
   await expect(zoom).toHaveAttribute('aria-pressed', 'false')
-  // At fit, a tap that slips toward the neighbour is as near it, give or take a slip: nothing, and Zoom in is offered.
-  await slip(5, fitSlip(5))
+  // At fit, a tap that a slip takes as near the neighbour: nothing, and Zoom in is offered.
+  await between(5)
   await expect(note).toHaveText('That tap was between two rings. Zoom in and tap the middle of one.')
   await count(page, 10)
   await zoom.click()
   await expect(zoom).toHaveAttribute('aria-pressed', 'true')
   await expect(note).toHaveText('That tap was between two rings. Tap the middle of one.')
-  // Zoomed in, the same slip on screen is half as far on the photo: it takes that tube's ring off.
-  await slip(5, fitSlip(5))
+  // Zoomed in, a spot that is between two rings at fit means the tube: a tap there takes its ring off.
+  await zoomedOnly(5)
   await count(page, 9)
   await expect(note).toHaveText('')
   await page.getByRole('button', { name: 'Undo' }).click()
   await count(page, 10)
-  // Labelling: at fit each slip is refused; zoomed in, each labels its own tube, in order.
+  // Labelling: at fit each such tap is refused; zoomed in, each labels its own tube, in order.
   await zoom.click()
   await expect(zoom).toHaveAttribute('aria-pressed', 'false')
   await page.getByRole('button', { name: 'Continue' }).click()
   for (const k of [0, 4, 9]) {
-    await slip(k, fitSlip(k))
+    await between(k)
     await expect(note).toHaveText('That tap was between two rings. Zoom in and tap the middle of one.')
   }
   await expect(page.getByRole('heading', { name: '0 of 10 labelled', exact: true })).toBeVisible()
   await zoom.click()
   for (let k = 0; k < 10; k++) {
-    await slip(k, fitSlip(k))
+    await zoomedOnly(k)
     await expect(page.getByRole('heading', { name: `${k + 1} of 10 labelled`, exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: `Ring ${k + 1}, labelled ${['+', '−', '1', '2', '3', '4', '5', '6', '7', '8'][k]}: tap to undo` })).toBeAttached()
   }
@@ -1747,13 +1753,13 @@ test('a wide shot of small tubes: at fit a slip toward a neighbour is refused an
 })
 
 test('zoom stays through Undo, Continue and Back, and a retaken photo opens at fit', async ({ page }) => {
-  const { slip } = await wideShot(page, 'Zoom state')
+  const { zoomedOnly } = await wideShot(page, 'Zoom state')
   const zoom = zoomButton(page)
   const zoomed = (on: boolean) => expect(zoom).toHaveAttribute('aria-pressed', String(on))
   await zoom.click()
   await zoomed(true)
   await expect(zoomedBox(page)).toBeVisible()
-  await slip(3, 0.5)
+  await zoomedOnly(3)
   await count(page, 9)
   await page.getByRole('button', { name: 'Undo' }).click()
   await count(page, 10)
@@ -1799,8 +1805,8 @@ test('scrolling the zoomed photo, by touch, the wheel or keys, rings, unrings an
       await page.getByRole('heading', { name: '0 of 10 labelled', exact: true }).click()
     }
     const before = await screenNow(page)
-    // A finger's drag that starts on a tube, each way, in Chromium as the phone's own touch input sends it. WebKit
-    // here can't drag a finger.
+    // Finger drags each way, from a ring and from the bare photo, in Chromium as the phone's own touch input sends
+    // them. WebKit here can't drag a finger.
     if (browserName(page) === 'chromium') {
       // The wheel over the photo scrolls it, not the page. First: after a finger's drag, Chromium here takes no wheel.
       const b = (await box.boundingBox())!
@@ -1816,22 +1822,29 @@ test('scrolling the zoomed photo, by touch, the wheel or keys, rings, unrings an
         for (let i = 1; i <= 10; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(i) })
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
       }
-      for (const [dx, dy] of [
-        [-150, -60],
-        [150, 60],
-        [0, -40],
-      ]) {
-        const at = await scrolled(box)
-        const ring = (await page.locator('.shot ellipse').all())[0]
-        const r = (await ring.boundingBox())!
-        const b = (await box.boundingBox())!
-        // On the first ring if it is in the box's view, else the box's middle.
-        const [x, y] = r.x > b.x && r.x + r.width < b.x + b.width && r.y > b.y && r.y + r.height < b.y + b.height ? [r.x + r.width / 2, r.y + r.height / 2] : [b.x + b.width / 2, b.y + b.height / 2]
-        await drag(x, y, dx, dy)
-        await expect.poll(() => scrolled(box), { message: `${stage}: a drag of ${dx}, ${dy} doesn't scroll the photo` }).not.toEqual(at)
-        await page.waitForTimeout(300) // a click a drag fired would be on the screen by now
-        expect(await screenNow(page), `${stage}: a drag of ${dx}, ${dy}`).toEqual(before)
-      }
+      // With ring 3, mid row, scrolled to the middle of the box: a spot on its line, and one on the tube inside it.
+      const start = (on: 'ring' | 'photo') =>
+        box.evaluate((el, on) => {
+          const [b, ring] = [el.getBoundingClientRect(), el.querySelectorAll('.ring ellipse')[2]]
+          const r = ring.getBoundingClientRect()
+          el.scrollBy(r.left + r.width / 2 - b.left - b.width / 2, r.top + r.height / 2 - b.top - b.height / 2)
+          const n = ring.getBoundingClientRect()
+          const [x, y] = [on === 'ring' ? n.left : n.left + n.width / 2, n.top + n.height / 2]
+          return { x, y, under: document.elementFromPoint(x, y)!.tagName, at: [el.scrollLeft, el.scrollTop] }
+        }, on)
+      for (const on of ['ring', 'photo'] as const)
+        for (const [dx, dy] of [
+          [-120, -50],
+          [120, 50],
+          [0, -40],
+        ]) {
+          const { x, y, under, at } = await start(on)
+          expect(under).toBe(on === 'ring' ? 'ellipse' : 'svg')
+          await drag(x, y, dx, dy)
+          await expect.poll(() => scrolled(box), { message: `${stage}: a drag of ${dx}, ${dy} from the ${on} doesn't scroll the photo` }).not.toEqual(at)
+          await page.waitForTimeout(300) // a click a drag fired would be on the screen by now
+          expect(await screenNow(page), `${stage}: a drag of ${dx}, ${dy} from the ${on}`).toEqual(before)
+        }
     }
     // Keys: Tab stops on the photo's box, named, with a ring round it, and the arrow keys and Home and End scroll it.
     await tabTo(page, box)
