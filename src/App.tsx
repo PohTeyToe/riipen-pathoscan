@@ -68,7 +68,7 @@ function How() {
           <li>A positive whose colour never changed enough to see looks negative to any colour reader.</li>
           <li>An end photo can't tell a late, non-specific turn from a real one. A frame a minute from the box could.</li>
           <li>Colour isn't severity. This reads tubes; it says nothing about a plant or a field.</li>
-          <li>No PathoScan image went into the eval. The synthetic runs follow my assumptions, set out in the README.</li>
+          <li>No PathoScan image went into the eval. The synthetic runs follow my assumptions, set out in the repo's method notes.</li>
         </ul>
       </div>
     </section>

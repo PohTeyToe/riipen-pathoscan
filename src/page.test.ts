@@ -61,7 +61,7 @@ describe('the lab run', () => {
 })
 
 describe('the case-study numbers', () => {
-  it('match the README and the outreach', () => {
+  it('match what the case-study chart says', () => {
     expect(PLACEMENTS).toBe(27)
     expect(MID).toBeCloseTo(10.55, 2)
     expect(always).toEqual(['168', '169'])
