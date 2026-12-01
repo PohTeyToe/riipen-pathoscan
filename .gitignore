@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-webkit/
 .vercel/
 _review_screenshots/
 data/private/

@@ -311,12 +311,18 @@ async function newRun(page: Page, field: string) {
 
 /**
  * Moves the page's clock on past the wait before a new screen's buttons take a tap (useArmed in ui.tsx: two frames,
- * then a second), so a test doesn't spend real seconds on it.
+ * then a second), so a test doesn't spend real seconds on it. That wait starts when the page runs the new screen's
+ * effects, which can be after the test already sees the screen (often in WebKit), so the clock moves on again
+ * until no button is still waiting.
  */
-const arm = (page: Page) => page.clock.runFor(1100)
+const arm = (page: Page) => expect.poll(async () => (await page.clock.runFor(1100), page.locator('[data-arming]').count())).toBe(0)
 
-/** A new run, through the guide to the Photo screen. Each step shows its own picture, loaded, and fits the screen. Returns the pictures. */
-async function toPhoto(page: Page, field: string) {
+/**
+ * A new run, through the guide to the Photo screen. Each step shows its own picture, loaded, and fits the screen,
+ * with nothing off to the side and its main button in view. With `scrolls`, a step may be taller than the screen.
+ * Returns the pictures.
+ */
+async function toPhoto(page: Page, field: string, { scrolls = false } = {}) {
   await newRun(page, field)
   const pictures = new Set<string>()
   for (let i = 1; i <= steps; i++) {
@@ -325,7 +331,10 @@ async function toPhoto(page: Page, field: string) {
     await expect(picture).toHaveAccessibleName(/\w+ \w+ \w+/)
     expect(await loadedWidth(picture)).toBeGreaterThan(0)
     pictures.add(await picture.evaluate((img: HTMLImageElement) => img.src))
-    expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeLessThanOrEqual(0)
+    const { side, below } = await page.evaluate(() => ({ side: document.documentElement.scrollWidth - innerWidth, below: document.documentElement.scrollHeight - innerHeight }))
+    expect(side, `step ${i} scrolls sideways`).toBeLessThanOrEqual(0)
+    if (!scrolls) expect(below, `step ${i} is taller than the screen`).toBeLessThanOrEqual(0)
+    await expect(page.locator('.actions .btn:not(.ghost)'), `step ${i}'s main button`).toBeInViewport({ ratio: 1 })
     await arm(page)
     if (await page.getByRole('button', { name: 'Start timer' }).isVisible()) {
       await page.getByRole('button', { name: 'Start timer' }).click()
@@ -350,6 +359,25 @@ test('offline on a 360 x 740 phone, every guide step shows its picture with no s
   await page.reload()
   // Each picture is its own file, as a photo swapped in would be, and came from the precache.
   for (const src of await toPhoto(page, 'Pictures')) expect(cached).toContain(new URL(src).pathname)
+})
+
+// iPhones: an SE's screen, an iPhone 14 in Safari (what its bars leave), and a Pro Max's screen. The timer steps
+// 2, 7 and 9 are the tallest: in Safari on an iPhone 14 they went 31 and 54 px past the screen.
+for (const [width, height] of [
+  [375, 667],
+  [390, 664],
+  [430, 932],
+])
+  test(`on a ${width} x ${height} iPhone, every guide step fits the screen with its main button in view`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await page.goto('/app.html')
+    await toPhoto(page, 'iPhone')
+  })
+
+test('on an iPhone SE in Safari, 375 x 548, a step taller than the screen scrolls down only, with its main button in view', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 548 })
+  await page.goto('/app.html')
+  await toPhoto(page, 'iPhone SE', { scrolls: true })
 })
 
 /**
@@ -490,9 +518,9 @@ for (const [width, height] of [
   [360, 640],
 ])
   test(`on a ${width} x ${height} phone, a tall photo is as wide as the screen, and scrolled to its end the last tube is clear of the actions, on the photo and the result`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
     await page.goto('/app.html')
     await toPhoto(page, 'Tall photo')
-    await page.setViewportSize({ width, height }) // after the guide, whose longest steps need more than 640 px
     const photo = syntheticPhoto('2x5', { above: 150 }) // 500 x 990: the tubes low in a photo taller than 9:16
     await page.locator('input[type=file]').setInputFiles(photo.file)
     await expect(page.getByRole('heading', { name: '10 tubes', exact: true })).toBeVisible()
@@ -503,6 +531,8 @@ for (const [width, height] of [
     await label(page, photo)
     // The result opens at its top, not where the photo was scrolled to, and its last tube scrolls clear of the actions.
     await expect(page.getByRole('heading', { name: '2 of 8 positive', exact: true })).toBeInViewport({ ratio: 1 })
+    // Scrolled once the photo has loaded: until then it takes no height (WebKit loads it later than Chromium).
+    expect(await loadedWidth(page.locator('.shot img'))).toBeGreaterThan(0)
     await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
     const last = (await page.locator('.tubes li').last().boundingBox())!
     expect(last.y + last.height).toBeLessThanOrEqual((await page.locator('.actions').boundingBox())!.y)
@@ -512,6 +542,7 @@ for (const [width, height] of [
 const { defaultBrowserType: _, ...laptop } = devices['Desktop Chrome']
 test.describe('on a 1280 x 720 laptop', () => {
   test.use(laptop)
+  test.skip(({ browserName }) => browserName === 'webkit', 'a laptop on a call is in Chrome, and the WebKit project is an iPhone')
 
   test('timer steps fit the screen, the photo takes its height beside the actions, the result shows the held tube beside the photo, and Export downloads', async ({ page }) => {
     await page.goto('/app.html')
@@ -558,17 +589,25 @@ test.describe('on a 1280 x 720 laptop', () => {
   })
 })
 
-/** Puts a run into the phone's store exactly as given, as another version of the app might have saved it. */
+/**
+ * Puts a run into the phone's store exactly as given, as another version of the app might have saved it. Only once
+ * the app has made its store, as the Runs list showing proves: opened first from here, the database would be made
+ * with no table for the app to find.
+ */
 function storeRaw(page: Page, run: { id: string }) {
   return page.evaluate(
     (run) =>
       new Promise((done, fail) => {
         const open = indexedDB.open('pathoscan-field')
         open.onsuccess = () => {
-          const tx = open.result.transaction('runs', 'readwrite')
-          tx.objectStore('runs').put(run, run.id)
-          tx.oncomplete = () => done(open.result.close())
-          tx.onerror = () => fail(tx.error)
+          try {
+            const tx = open.result.transaction('runs', 'readwrite')
+            tx.objectStore('runs').put(run, run.id)
+            tx.oncomplete = () => done(open.result.close())
+            tx.onerror = () => fail(tx.error)
+          } catch (e) {
+            fail(e)
+          }
         }
       }),
     run,
@@ -577,7 +616,7 @@ function storeRaw(page: Page, run: { id: string }) {
 
 test('a run saved mid-guide by the 8-step app opens on its cool-down, each timer on its own step', async ({ page }) => {
   await page.goto('/app.html')
-  await expect(page.getByRole('heading', { name: 'Runs', exact: true })).toBeVisible()
+  await expect(page.getByText('No runs yet.')).toBeVisible()
   // Stored as the 8-step app did: progress by position in preheat, label, mix, crush, dip, oil, shade, cool.
   const min = 60_000
   const now = Date.now()
@@ -614,7 +653,7 @@ test('a run saved by a newer version of the app is left alone, and Reload is off
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto('/app.html')
-  await expect(page.getByRole('heading', { name: 'Runs', exact: true })).toBeVisible()
+  await expect(page.getByText('No runs yet.')).toBeVisible()
   const future = { schema: 7, id: 'saved-by-a-newer-app', field: 'Future', createdAt: Date.now(), steps: 'a shape this app has never seen' }
   await storeRaw(page, future)
   await page.reload()
@@ -1057,7 +1096,7 @@ declare global {
   }
 }
 
-test("an old tab of an earlier app (schema 2) can't change a run this app has opened, and is offered Reload", async ({ page, context }) => {
+test("an old tab of an earlier app (schema 2) can't change a run this app has opened, and is offered Reload", async ({ page, context, browserName }) => {
   // The live app's store binds a tap to no photo. Left open on a result while this app retakes and reads
   // another photo, its Yellow was written to the new photo's result. This app stores the run as schema 6 once
   // it opens it, and that store leaves alone a run of a schema over its own.
@@ -1105,13 +1144,17 @@ test("an old tab of an earlier app (schema 2) can't change a run this app has op
         () => window.live.saveRead(id, photoKey, [], [], { status: 'ok', flags: [], tubes: [] }, 3),
         () => window.live.getRun(id),
       ]
-      const out: string[] = []
-      for (const write of writes) await write().then(() => out.push('written'), (e: Error) => out.push(e.message))
+      const out: (string | null)[] = []
+      for (const write of writes) await write().then(() => out.push('written'), (e: Error | null) => out.push(e?.message ?? null))
       return out
     },
     { id, photoKey: before.run.photoKey as string },
   )
-  expect(refused).toEqual(Array(6).fill(`Run ${id} is from a newer version of the app`))
+  // That app's takePhoto saves the photo as a Blob before it reads the run. Playwright's WebKit pages are private,
+  // and a private WebKit tab refuses a Blob in IndexedDB, with no reason given: there the save fails first.
+  // Either way nothing is written, as the store below shows.
+  const refusal = `Run ${id} is from a newer version of the app`
+  expect(refused).toEqual([refusal, refusal, refusal, browserName === 'webkit' ? null : refusal, refusal, refusal])
   expect(await old.evaluate(() => typeof window.live.currentUpdate())).toBe('function')
   expect(await old.evaluate(() => window.live.listRuns().then((runs) => runs.length))).toBe(0)
 
@@ -1181,8 +1224,8 @@ test("a finger on a tube whose ring was removed adds it back, though a neighbour
   }
 })
 
-// Runs last: it rebuilds dist under the running preview server.
-test('a new version waits until the grower taps Reload, then takes over in every open tab', async ({ page, context }) => {
+// Runs last: it rebuilds its project's build under that project's running preview server.
+test('a new version waits until the grower taps Reload, then takes over in every open tab', async ({ page, context }, { project }) => {
   // The build alone can take most of a minute on a busy machine: three times the usual limit.
   test.slow()
   await page.goto('/app.html')
@@ -1195,7 +1238,7 @@ test('a new version waits until the grower taps Reload, then takes over in every
   await other.goto('/app.html')
   await expect(other.getByText(first)).toBeVisible()
 
-  execSync('npx vite build', { cwd: fileURLToPath(new URL('..', import.meta.url)), env: { ...process.env, APP_BUILD: 'e2e-next' }, stdio: 'ignore' })
+  execSync(`npx vite build --outDir ${project.metadata.dist}`, { cwd: fileURLToPath(new URL('..', import.meta.url)), env: { ...process.env, APP_BUILD: 'e2e-next' }, stdio: 'ignore' })
   await page.reload() // the browser looks for a new sw.js on navigation
 
   await expect(page.getByText('New version ready.')).toBeVisible({ timeout: 20_000 })
