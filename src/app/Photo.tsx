@@ -26,7 +26,10 @@ export const missNote = (miss: Miss, stage: 'rings' | 'label', zoomed: boolean) 
   const tap = zoomed ? 'Tap' : 'Zoom in and tap'
   return {
     // Where two found tubes overlap no tap can pick either, and a ring wholly inside another found tube has no other spot: say the way out.
-    two: stage === 'rings' ? `That spot is on two tubes. ${tap} where only one is, or retake with the tubes apart.` : `That spot is on two tubes. ${tap} where only one is, or go Back and retake.`,
+    two:
+      stage === 'rings'
+        ? `That spot is on two tubes. ${tap} where only one is, or retake with the tubes apart.`
+        : `That spot is on two tubes. ${tap} where only one is, or go Back and retake.`,
     between: `That tap was between two rings. ${tap} the middle of one.`,
     // Only while labelling: while fixing, a tap on no ring adds one. Zoom makes no ring.
     far: 'That spot is on no ring. Tap the middle of a ring, or tap Back to add one there.',
