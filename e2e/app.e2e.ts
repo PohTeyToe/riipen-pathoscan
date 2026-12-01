@@ -854,9 +854,16 @@ test('with the keyboard alone, rings can be removed, the tubes labelled and the 
   await page.keyboard.press('Enter')
   await expect(page.getByRole('heading', { name: '7 of 10 tubes', exact: true })).toBeVisible()
   await expect(ring(3)).toBeFocused() // the ring that was 4
-  // Adding back takes a tap, so a retake brings the rings back.
-  await camera()
+  // Undo is a key press too: each takes back one ring, in its place, until there is nothing to take back.
+  const undo = page.getByRole('button', { name: 'Undo' })
+  await tabTo(page, undo)
+  for (const n of [8, 9]) {
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { name: `${n} of 10 tubes`, exact: true })).toBeVisible()
+  }
+  await page.keyboard.press('Enter')
   await expect(page.getByRole('heading', { name: '10 tubes', exact: true })).toBeVisible()
+  await expect(undo).toBeDisabled()
   await tabTo(page, page.getByRole('button', { name: 'Continue' }))
   await page.keyboard.press('Enter')
 
@@ -1358,7 +1365,7 @@ async function twoRows(page: Page, width: number) {
   return { size, boxes: await foundBoxes(page), px: await cssPx(page), tubes: photo.tubes.map(([x, y]) => [x * k, y * k] as Pt) }
 }
 
-test("3: a ring taken off a tube in a close pair comes back on the same tube, though a neighbour's ring button covers it, and no other ring changes", async ({ page }) => {
+test('3: a ring taken off a tube in a close pair comes back with Undo, the same ring in the same place, and no other ring changes', async ({ page }) => {
   await page.goto('/app.html')
   await toPhoto(page, 'Close tubes')
   const photo = syntheticPhoto('small')
@@ -1367,41 +1374,46 @@ test("3: a ring taken off a tube in a close pair comes back on the same tube, th
   await expect(rings).not.toHaveCount(0)
   const n = await rings.count() // the finder misses some tubes this small; that's not what this tests
   const all = await ellipses(page)
-  // The point a finger hits on a ring, and whether a ring's button (an ellipse in its box) covers it.
-  const centre = async (i: number) => {
-    const b = (await rings.nth(i).boundingBox())!
-    return [b.x + b.width / 2, b.y + b.height / 2] as const
-  }
-  const covered = async ([x, y]: readonly [number, number]) => {
-    for (const b of await Promise.all((await page.locator('.hits button').all()).map((el) => el.boundingBox())))
-      if (((x - b!.x - b!.width / 2) / (b!.width / 2)) ** 2 + ((y - b!.y - b!.height / 2) / (b!.height / 2)) ** 2 < 1) return true
-    return false
-  }
+  const undo = page.getByRole('button', { name: 'Undo' })
+  await expect(undo).toBeDisabled()
   for (const i of [3, 6]) {
-    const at = await centre(i)
-    await page.mouse.click(...at)
+    const b = (await rings.nth(i).boundingBox())!
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
     await expect(rings).toHaveCount(n - 1)
     expect(await ellipses(page)).toEqual(all.filter((_, j) => j !== i))
-    expect(await covered(at)).toBe(true) // a neighbour's button reaches over the tube
-    await page.mouse.click(...at)
+    await undo.click()
     await expect(rings).toHaveCount(n)
-    expect(await ellipses(page)).toEqual(all) // the same ring, in the same place in the order
+    expect(await ellipses(page)).toEqual(all)
+    await expect(undo).toBeDisabled()
   }
 })
 
-test("4: a tube's ring put back keeps its own box from the saved photo, so a tap near its top or bottom means it", async ({ page }) => {
+/** The heading's count of rings while fixing them, on a kit of ten. */
+const count = (page: Page, n: number) => expect(page.getByRole('heading', { name: n === 10 ? '10 tubes' : `${n} of 10 tubes`, exact: true })).toBeVisible()
+
+test('4: a ring taken off is gone with its box: taps near the top and the bottom of its tube are two rings, too many to go on, and Undo takes back each tap', async ({ page }) => {
   const { size, boxes, px } = await twoRows(page, 360)
   const all = await ellipses(page)
   const b = boxes[0]
-  const count = (n: number) => expect(page.getByRole('heading', { name: n === 10 ? '10 tubes' : `${n} of 10 tubes`, exact: true })).toBeVisible()
+  const [go, undo] = [page.getByRole('button', { name: 'Continue' }), page.getByRole('button', { name: 'Undo' })]
   await tapPhoto(page, size, [b.cx, b.cy])
-  await count(9)
+  await count(page, 9)
   await tapPhoto(page, size, [b.cx, b.y0 + 2 * px])
-  await count(10)
-  expect(await ellipses(page)).toEqual(all)
+  await count(page, 10)
   await tapPhoto(page, size, [b.cx, b.y1 - 2 * px])
-  await count(9)
+  await count(page, 11)
+  await expect(page.getByText('Too many rings. Tap the extra ones to remove them.')).toBeVisible()
+  await expect(go).toBeDisabled()
+  await undo.click()
+  await count(page, 10)
+  await undo.click()
+  await count(page, 9)
   expect(await ellipses(page)).toEqual(all.slice(1))
+  await undo.click()
+  await count(page, 10)
+  expect(await ellipses(page)).toEqual(all)
+  await expect(undo).toBeDisabled()
+  await expect(go).toBeEnabled()
 })
 
 test('4: two tubes the finder found as one box, as a coloured bridge between them makes, are ringed apart by a tap on each', async ({ page }) => {
@@ -1416,20 +1428,122 @@ test('4: two tubes the finder found as one box, as a coloured bridge between the
     },
   })
   await page.locator('input[type=file]').setInputFiles(photo.file)
-  const count = (n: number) => expect(page.getByRole('heading', { name: n === 10 ? '10 tubes' : `${n} of 10 tubes`, exact: true })).toBeVisible()
-  await count(9)
+  await count(page, 9)
   const size = await photoSize(page)
   const k = size[0] / photo.size[0]
   const [p, q] = [photo.tubes[2], photo.tubes[3]].map(([x, y]) => [x * k, y * k] as Pt)
   // The box over both comes off with a tap between them, then a tap on each tube rings it.
   await tapPhoto(page, size, [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2])
-  await count(8)
+  await count(page, 8)
   await tapPhoto(page, size, p)
-  await count(9)
+  await count(page, 9)
   await tapPhoto(page, size, q)
-  await count(10)
+  await count(page, 10)
   await label(page, photo)
   await expect(page.getByRole('heading', { name: /of 8 positive$/ })).toBeVisible()
+})
+
+test('4: two tubes one above the other found as one box, as a coloured band down between the rows makes, are ringed apart by a tap on each', async ({ page }) => {
+  await page.goto('/app.html')
+  await toPhoto(page, 'Bridged rows')
+  // A band 10 px wide of the first tube's colour from its middle down to the middle of the tube below it.
+  const photo = syntheticPhoto('2x5', {
+    edit: (img, tubes) => {
+      const [a, b] = [tubes[0], tubes[5]].map((p) => p.map(Math.round))
+      const o = (a[1] * img.width + a[0]) * 4
+      for (let y = a[1]; y <= b[1]; y++) for (let x = a[0] - 5; x < a[0] + 5; x++) img.data.set(img.data.slice(o, o + 4), (y * img.width + x) * 4)
+    },
+  })
+  await page.locator('input[type=file]').setInputFiles(photo.file)
+  await count(page, 9)
+  const size = await photoSize(page)
+  const k = size[0] / photo.size[0]
+  const [p, q] = [photo.tubes[0], photo.tubes[5]].map(([x, y]) => [x * k, y * k] as Pt)
+  await tapPhoto(page, size, [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2])
+  await count(page, 8)
+  await tapPhoto(page, size, p)
+  await count(page, 9)
+  await tapPhoto(page, size, q)
+  await count(page, 10)
+  await label(page, photo)
+  await expect(page.getByRole('heading', { name: /of 8 positive$/ })).toBeVisible()
+})
+
+/**
+ * A photo 1400 x 800 px of liquids drawn on paper, as a PNG: each a box `w` x `h` CSS px round (x, y), turned
+ * by `turn` radians with its top to the left, at 1400 / 390 photo px to a CSS px. Positions below are in those
+ * CSS px, on a 390 px phone.
+ */
+function drawnPhoto(liquids: { x: number; y: number; w: number; h: number; turn?: number }[]) {
+  const [W, H, k] = [1400, 800, 1400 / 390]
+  const png = new PNG({ width: W, height: H })
+  for (let py = 0; py < H; py++)
+    for (let px = 0; px < W; px++) {
+      const [x, y] = [(px + 0.5) / k, (py + 0.5) / k]
+      const on = liquids.some((l) => {
+        const [dx, dy, c, s] = [x - l.x, y - l.y, Math.cos(l.turn ?? 0), Math.sin(l.turn ?? 0)]
+        return Math.abs(dx * c - dy * s) <= l.w / 2 && Math.abs(dx * s + dy * c) <= l.h / 2
+      })
+      png.data.set(on ? [215, 95, 125, 255] : [242, 240, 235, 255], (py * W + px) * 4)
+    }
+  return { file: { name: 'tubes.png', mimeType: 'image/png', buffer: PNG.sync.write(png) }, size: [W, H] as Pt, k }
+}
+
+/** A drawn photo on the Photo screen of a 390 px phone: a tap at (x, y) CSS px of the drawing. */
+async function onPhone(page: Page, field: string, photo: ReturnType<typeof drawnPhoto>) {
+  await page.goto('/app.html')
+  await toPhoto(page, field)
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.locator('input[type=file]').setInputFiles(photo.file)
+  await expect(page.locator('.shot ellipse')).not.toHaveCount(0)
+  const size = await photoSize(page)
+  return (x: number, y: number) => tapPhoto(page, size, [(x * photo.k * size[0]) / photo.size[0], (y * photo.k * size[0]) / photo.size[0]])
+}
+
+test('a tall tube turned 12 degrees, its ring taken off, then tapped near its top and its bottom: two rings, too many to go on, until Undo', async ({ page }) => {
+  // Ten liquids 10 px wide, 30 px apart, turned 12 degrees; the first 80 px tall, the rest 10.
+  const turn = (12 * Math.PI) / 180
+  const tap = await onPhone(page, 'Tall tube', drawnPhoto(Array.from({ length: 10 }, (_, i) => ({ x: 45 + 30 * i, y: 110, w: 10, h: i ? 10 : 80, turn }))))
+  await count(page, 10)
+  await tap(45, 110)
+  await count(page, 9)
+  await tap(38.35, 78.7)
+  await count(page, 10)
+  await tap(51.65, 141.3)
+  await count(page, 11)
+  await expect(page.getByText('Too many rings. Tap the extra ones to remove them.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await count(page, 10)
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeEnabled()
+})
+
+test('a run of three with two tubes found as one box: the box comes off, a tap on each tube rings it, and all three are labelled', async ({ page }) => {
+  // Liquids 20 x 50 px at 30 and 70 joined by a band, and a third at 140.
+  const tap = await onPhone(
+    page,
+    'Three tubes',
+    drawnPhoto([
+      { x: 30, y: 100, w: 20, h: 50 },
+      { x: 50, y: 100, w: 20, h: 10 },
+      { x: 70, y: 100, w: 20, h: 50 },
+      { x: 140, y: 100, w: 20, h: 50 },
+    ]),
+  )
+  const heading = (name: string) => expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+  await heading('2 of 10 tubes')
+  await tap(50, 100)
+  await heading('1 of 10 tubes')
+  await tap(30, 100)
+  await heading('2 of 10 tubes')
+  await tap(70, 100)
+  await heading('3 of 10 tubes')
+  await page.getByRole('button', { name: 'Read 1 sample' }).click()
+  for (const [i, x] of [30, 70, 140].entries()) {
+    await tap(x, 100)
+    await heading(`${i + 1} of 3 labelled`)
+  }
+  await expect(page.getByRole('button', { name: 'Read 1 sample' })).toBeEnabled()
 })
 
 for (const width of [360, 430])
@@ -1457,14 +1571,19 @@ test('8: a tap that does nothing says why in a plain sentence read out to screen
   const photo = page.locator('.shot svg')
   const heading = (name: string) => expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
   await expect(note).toHaveText('')
-  // The first tube's ring off, then on to labelling with nine.
+  // The first tube's ring off, then on to labelling with nine. Retake, Undo and the button share one line, each
+  // a finger wide, on a 360 px phone.
   await tapPhoto(page, size, [boxes[0].cx, boxes[0].cy])
   await heading('9 of 10 tubes')
+  const buttons = await Promise.all(['Retake', 'Undo', 'Read 7 samples'].map((name) => page.getByText(name, { exact: true }).locator('xpath=ancestor-or-self::*[contains(@class, "btn")][1]').boundingBox()))
+  expect(buttons.every((b) => b!.y === buttons[0]!.y && b!.height === buttons[0]!.height && b!.width >= 64)).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
   await page.getByRole('button', { name: 'Read 7 samples' }).click()
   await heading('0 of 9 labelled')
   const where = await photo.boundingBox()
+  // A ring taken off is gone: a tap on its tube is on no ring.
   await tapPhoto(page, size, [boxes[0].cx, boxes[0].cy])
-  await expect(note).toHaveText('That tube has no ring. Tap Back to ring it.')
+  await expect(note).toHaveText('That tap was on no ring. Tap the middle of a tube.')
   expect(await photo.boundingBox()).toEqual(where)
   await heading('0 of 9 labelled')
   // A tap that labels clears it.
