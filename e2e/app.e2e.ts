@@ -118,6 +118,10 @@ test('the field app installs its service worker, works offline and keeps a timer
   await expect(page.getByRole('heading', { level: 1 })).toContainText('A weak positive control fools a midpoint rule.')
   await expect(page.getByRole('img', { name: /Synthetic run of ten tubes/ })).toBeVisible()
   const light = page.getByRole('group', { name: 'What to change' }).getByRole('button', { name: 'Light colour' })
+  // The Lab draws its run once it is near the screen. Scrolled there first, so the run isn't drawn, moving the
+  // button, under the click (WebKit draws it later than Chromium).
+  await page.locator('#lab').scrollIntoViewIfNeeded()
+  await expect(page.locator('#lab .rack-wait')).toHaveCount(0)
   await light.click()
   await expect(light).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('label[for="lab-slider"]')).toContainText('Light colour')
