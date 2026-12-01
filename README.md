@@ -15,16 +15,16 @@ Node 22 (22.12 or later) or Node 24. Vitest 5 needs one of those. Keep `.npmrc`,
 
 ```bash
 npm install
-npx playwright install chromium webkit   # once: the end-to-end tests drive both, the photo scripts Chromium
+npx playwright install chromium webkit   # once: the end-to-end tests drive both, the photo scripts Chromium (check-app-path either)
 npm run dev         # http://localhost:5102/app.html (field app) and / (demo page)
 npm run typecheck   # tsc, no output when clean
-npm test            # 205 unit tests in 13 files (vitest)
-npm run e2e         # 47 end-to-end tests (Playwright) in Chromium and in WebKit: builds, serves on ports 5112 and 5113, drives the field app and checks the demo page loads
+npm test            # 215 unit tests in 14 files (vitest)
+npm run e2e         # 49 end-to-end tests (Playwright) in Chromium and in WebKit: builds, serves on ports 5112 and 5113, drives the field app and checks the demo page loads
 npm run build       # type-check, then the static site in dist/
 npm run preview     # serves dist/ on port 5102
 ```
 
-The service worker exists only in a build, so test offline behaviour with `npm run build` and `npm run preview`, or with `npm run e2e`. The end-to-end tests run twice: in Chromium set up as a Pixel 7 (412 by 839, touch), and in WebKit set up as an iPhone 14 in Safari (390 by 664, the part of the screen Safari's bars leave), some at other sizes. Each browser has its own build and port, and the tests run one at a time, since WebKit on Windows stalls beside Chromium. The two laptop tests run in Chromium only. The camera, share sheet, install offer and location are stand-ins there. A full run takes about 9 minutes.
+The service worker exists only in a build, so test offline behaviour with `npm run build` and `npm run preview`, or with `npm run e2e`. The end-to-end tests run twice: in Chromium set up as a Pixel 7 (412 by 839, touch), and in WebKit set up as an iPhone 14 in Safari (390 by 664, the part of the screen Safari's bars leave), some at other sizes. Each browser has its own build and port, and the tests run one at a time, since WebKit on Windows stalls beside Chromium. The two laptop tests run in Chromium only, and so does the test that reads one large photo in both engines, as it opens WebKit itself. The camera, share sheet, install offer and location are stand-ins there. A full run takes about 9 minutes.
 
 ## How a run goes through the app
 
@@ -75,7 +75,7 @@ The CSV (`src/app/csv.ts`) has one row per tube. Each row repeats the field name
 | `npm run eval` | Refits the curve and the fixed cut on 600 synthetic runs, scores 2,000 others, sweeps light, exposure and pH | A `fit` line and a `test` line, then rewrites `data/eval.json` |
 | `npm run eval:real` | Scores both readers on the public SARS-CoV-2 photos in `public/real/` | Rewrites `data/real-eval.json` and prints two JSON lines of totals |
 | `npx tsx scripts/lamp-sweep.ts` | Synthetic runs through the app's own photo path in Chromium under lamps and exposure changes (below). The full table takes about an hour | A table on the screen. `--json` saves every read |
-| `npx tsx scripts/check-app-path.ts <manifest.json> > out.json` | Real photos through the app's own photo path in Chromium, upright and turned 180 degrees, with taps at points you give. Points are in the app's frame: the photo upright, shrunk to 1,400 pixels on its long side | A line per photo on the screen, the reads as JSON |
+| `npx tsx scripts/check-app-path.ts <manifest.json> > out.json` | Real photos through the app's own photo path in Chromium, or in WebKit with `--webkit`, upright and turned 180 degrees, with taps at points you give. Points are in the app's frame: the photo upright, shrunk to 1,400 pixels on its long side | A line per photo on the screen, the reads as JSON |
 | `npx tsx scripts/read-runs.ts <manifest.json> > out.json` | A batch of PNG or JPEG photos with named tubes and control groups, read without the app's photo path. Points are in the photo's own pixels as jpeg-js or pngjs decode it: not shrunk, and with no EXIF rotation | The reads as JSON |
 | `npm run measure -- <photo>` | One PNG or JPEG photo: what the finder and each reader see. Hand-placed spots are in the photo's own pixels | A table on the screen |
 
@@ -184,7 +184,7 @@ Unit tests sit next to the code they test (`*.test.ts`), plus `src/page.test.ts`
 - Where two of the finder's boxes overlap, a tap is refused, and it stays refused after one box's ring is taken off, since the app still knows a tube was found there. A ring that lies wholly inside another found box can't be picked by any tap. The message says so, and the way out is a new photo with the tubes apart. In the lamp sweep's 1,660 synthetic photos, eight had overlapping boxes and four had one box inside another.
 - Two taps on one tube give it two rings, as the app can't tell one tube from two. The count then shows one ring too many: past ten the button stays off, and on a short run it says one sample more than the paper has. Undo, or a tap on the extra ring, takes it off.
 - A guide step takes the screen's height below the "New version ready" bar when that shows. A step taller than that scrolls on its own above its buttons, so they never cover it, and Tab then stops on it so keys can scroll it. In the end-to-end tests every step fits with no scrolling at 375 and 390 wide, at each 10 or 20 px of height from 660 to 940, and at 375 by 667, 390 by 664, 360 by 740 and 430 by 932, without the bar. Shorter screens, a phone on its side, larger text and the bar scroll some steps: at 375 by 540, a little shorter than an SE in Safari, eight of the nine. These sizes are browsers on Windows set up as phones, not real phones.
-- Chromium and WebKit shrink the photo differently, so a tube near the 20% cutoff can be held in one browser and negative in the other. See [weakness 5 in the method notes](docs/method-notes.md#10-known-weaknesses-and-what-would-fix-each).
+- The app shrinks each photo in its own code, so Chromium and WebKit no longer read different pixels from the same JPEG, as they did until December 1. Measured that day in Playwright's Chromium and WebKit on Windows: a synthetic JPEG with no colour profile, 3,000 by 1,260 with its colour stored at half resolution as phones save it, gave the same saved photo and the same calls in both. The end-to-end tests check that on every run. A photo in Display P3 still decodes a level apart in some pixels: up to 1 level, on a synthetic Display P3 JPEG the end-to-end test makes. That can move a score a little. A real iPhone decodes with Apple's own code, which these tests can't run. See [weakness 5 in the method notes](docs/method-notes.md#10-known-weaknesses-and-what-would-fix-each).
 - The reader's own weaknesses, each with what would fix it, are in the method notes: a positive whose colour barely changed can be called negative, a weak control still sets the scale, an acidic extract can turn a negative orange, clipping a phone tone-maps can hide, a very warm light (about 1,800 K) can make confident wrong calls, and many tubes are held.
 - Clearing the browser's data deletes every run. There is no backup and no sync.
 

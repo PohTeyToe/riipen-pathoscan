@@ -1,9 +1,10 @@
 import { execSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { devices, expect, test, type Locator, type Page } from '@playwright/test'
+import { devices, expect, test, webkit, type Browser, type Locator, type Page } from '@playwright/test'
+import jpegjs from 'jpeg-js'
 import { PNG } from 'pngjs'
-import { darken as darkenBy, makeRun, photograph, type Conditions, type Img, type Lamp, type Layout } from '../src/lib/synth'
+import { darken as darkenBy, liquidCentre, makeRun, photograph, render, type Conditions, type Img, type Lamp, type Layout } from '../src/lib/synth'
 
 // run.ts imports package.json, which this runner can't load, so its reader version is read from the source.
 const READER_VERSION = readFileSync(new URL('../src/app/run.ts', import.meta.url), 'utf8').match(/READER_VERSION = '([^']+)'/)![1]
@@ -1672,6 +1673,174 @@ test('8: a tap that does nothing says why in a plain sentence read out to screen
   await page.keyboard.press('Enter')
   await heading('2 of 9 labelled')
   await expect(note).toHaveText('')
+})
+
+/**
+ * A camera photo larger than the app keeps: run `seed` drawn at `scale` times its usual size, saved as a JPEG by
+ * Chromium's encoder, which halves the colour's resolution as phone cameras do. Its tubes are where the app's copy,
+ * 1400 px across, has them.
+ */
+async function largePhoto(browser: Browser, seed: number, scale: number) {
+  const run = makeRun(seed)
+  const img = render(run, scale)
+  const png = new PNG({ width: img.width, height: img.height })
+  png.data = Buffer.from(img.data.buffer)
+  const page = await browser.newPage()
+  const jpeg = await page.evaluate(async (png) => {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))]))
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0)
+    const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.92 })).arrayBuffer())
+    let s = ''
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+    return btoa(s)
+  }, PNG.sync.write(png).toString('base64'))
+  await page.close()
+  const k = 1400 / img.width
+  const tubes = run.tubes.map((_, i): Pt => [liquidCentre(run, i).x * scale * k, liquidCentre(run, i).y * scale * k])
+  return { file: { name: 'large.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(jpeg, 'base64') }, size: [1400, Math.round(img.height * k)] as Pt, tubes, run }
+}
+
+/** The saved photo's file. */
+function savedPhoto(page: Page, key: string) {
+  return page.evaluate(
+    (key) =>
+      new Promise<number[]>((done, fail) => {
+        const open = indexedDB.open('pathoscan-photos')
+        open.onsuccess = () => {
+          const get = open.result.transaction('photos').objectStore('photos').get(key)
+          get.onsuccess = async () => {
+            open.result.close()
+            const p = get.result as Blob | { bytes: ArrayBuffer }
+            done(Array.from(new Uint8Array(p instanceof Blob ? await p.arrayBuffer() : p.bytes)))
+          }
+          get.onerror = () => fail(get.error)
+        }
+      }),
+    key,
+  )
+}
+
+/** Run `seed` as a JPEG in Display P3, as iPhones save photos: drawn by synth.ts, saved by Chromium with its P3 profile. */
+async function p3Photo(browser: Browser, seed: number) {
+  const img = render(makeRun(seed), 1)
+  const page = await browser.newPage()
+  const bytes = await page.evaluate(
+    async ({ width, height, data }) => {
+      const canvas = Object.assign(document.createElement('canvas'), { width, height })
+      canvas.getContext('2d', { colorSpace: 'display-p3' })!.putImageData(new ImageData(Uint8ClampedArray.from(data), width, height), 0, 0)
+      const blob = await new Promise<Blob>((done) => canvas.toBlob((b) => done(b!), 'image/jpeg', 0.92))
+      return Array.from(new Uint8Array(await blob.arrayBuffer()))
+    },
+    { width: img.width, height: img.height, data: Array.from(img.data) },
+  )
+  await page.close()
+  return Buffer.from(bytes)
+}
+
+/** A photo's pixels as a browser decodes it, drawn at its own size. */
+async function decoded(browser: Browser, file: Buffer) {
+  const page = await browser.newPage()
+  const px = await page.evaluate(async (bytes) => {
+    const el = new Image()
+    el.src = URL.createObjectURL(new Blob([Uint8Array.from(bytes)]))
+    await el.decode()
+    const canvas = Object.assign(document.createElement('canvas'), { width: el.naturalWidth, height: el.naturalHeight })
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(el, 0, 0)
+    return Array.from(ctx.getImageData(0, 0, canvas.width, canvas.height).data)
+  }, Array.from(file))
+  await page.close()
+  return px
+}
+
+test('a photo larger than the app keeps is shrunk and read the same in Chromium and in WebKit', async ({ page, browser, baseURL }, { project }) => {
+  test.skip(project.name !== 'chromium', 'this one test reads the photo in both engines')
+  test.slow() // the guide, twice
+  const photo = await largePhoto(browser, 12, 3) // 3000 x 1260 px
+  const other = await webkit.launch()
+  try {
+    const iphone = await (await other.newContext(devices['iPhone 14'])).newPage()
+    const reads = []
+    for (const p of [page, iphone]) {
+      await p.goto(new URL('/app.html', baseURL).href)
+      await toPhoto(p, 'Large photo')
+      await readPhoto(p, photo)
+      await expect(p.getByRole('heading', { name: /of 8 positive$/ })).toBeVisible()
+      const run = (await storedRun(p, runId(p))) as { photoKey: string; read: { tubes: { call: string; p?: number }[] } }
+      reads.push({ tubes: run.read.tubes, saved: jpegjs.decode(Buffer.from(await savedPhoto(p, run.photoKey)), { useTArray: true }) })
+    }
+    const [chromium, safari] = reads
+    // The two engines here decode a JPEG with no colour profile to the same pixels, and the shrink is the
+    // app's own, so the saved photos match: no level apart on average. Each engine's resampler made them differ.
+    expect([safari.saved.width, safari.saved.height]).toEqual([chromium.saved.width, chromium.saved.height])
+    let off = 0
+    for (let i = 0; i < chromium.saved.data.length; i++) if (i % 4 !== 3) off += Math.abs(chromium.saved.data[i] - safari.saved.data[i])
+    expect(off / ((chromium.saved.data.length / 4) * 3), 'mean levels apart per channel').toBe(0)
+    // So the same call on every tube, and the same score but for the last bits of the engines' own Math.
+    expect(safari.tubes.map((t) => t.call)).toEqual(chromium.tubes.map((t) => t.call))
+    chromium.tubes.forEach((t, i) => expect(Math.abs((safari.tubes[i].p ?? 0) - (t.p ?? 0)), `tube ${i}`).toBeLessThan(1e-9))
+
+    // What still differs: the same run as a JPEG in Display P3. Each engine turns it into sRGB its own way, and
+    // the two land up to 1 level apart in some pixels.
+    const p3 = await p3Photo(browser, 12)
+    expect(p3.includes('ICC_PROFILE')).toBe(true)
+    const [a, b] = await Promise.all([browser, other].map((engine) => decoded(engine, p3)))
+    expect(b.length).toBe(a.length)
+    expect(a.reduce((most, v, i) => Math.max(most, Math.abs(v - b[i])), 0), 'most levels apart').toBeLessThanOrEqual(1)
+  } finally {
+    await other.close()
+  }
+})
+
+/** A PNG photo, each pixel `at(x, y)` in RGBA. */
+function pngPhoto(width: number, height: number, at: (x: number, y: number) => number[]) {
+  const png = new PNG({ width, height })
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) png.data.set(at(x, y), (y * width + x) * 4)
+  return { name: 'odd.png', mimeType: 'image/png', buffer: PNG.sync.write(png) }
+}
+
+test("odd photos keep their colour or are refused, never read blank: a strip 65,536 px long, see-through columns, a canvas that can't be drawn on", async ({ page }) => {
+  test.slow() // four photos of 1.1 million pixels and more
+  await page.goto('/app.html')
+  await toPhoto(page, 'Odd photos')
+  const id = runId(page)
+  const key = async () => ((await storedRun(page, id)) as { photoKey?: string }).photoKey
+  /** Takes the photo, then the saved file's size and mean colour as jpeg-js decodes it. */
+  const take = async (file: ReturnType<typeof pngPhoto>) => {
+    const before = await key()
+    await arm(page)
+    await page.locator('input[type=file]').setInputFiles(file)
+    await expect.poll(key).not.toBe(before)
+    const saved = jpegjs.decode(Buffer.from(await savedPhoto(page, (await key())!)), { useTArray: true })
+    const mean = [0, 1, 2].map((c) => saved.data.reduce((s, v, i) => (i % 4 === c ? s + v : s), 0) / (saved.width * saved.height))
+    return { size: [saved.width, saved.height], mean }
+  }
+  const tan = [200, 60, 30]
+  // Wider or taller than a canvas side can be: shrunk to 1400 x 1 or 1 x 1400, still tan.
+  for (const [w, h] of [
+    [65536, 17],
+    [17, 65536],
+  ]) {
+    const got = await take(pngPhoto(w, h, () => [...tan, 255]))
+    expect(got.size).toEqual(w > h ? [1400, 1] : [1, 1400])
+    got.mean.forEach((v, c) => expect(Math.abs(v - tan[c]), `${w} x ${h}, channel ${c}`).toBeLessThanOrEqual(3))
+  }
+  // Opaque red columns between transparent ones: red at half alpha, which the saved JPEG shows on black as half red.
+  const half = await take(pngPhoto(2800, 2, (x) => (x % 2 ? [0, 0, 0, 0] : [255, 0, 0, 255])))
+  expect(Math.abs(half.mean[0] - 128)).toBeLessThanOrEqual(3)
+  // A canvas the browser can't back draws nothing and reads as transparent. Then the photo is refused with the
+  // Photo screen's own message, and the last one stays.
+  await take(pngPhoto(100, 100, () => [...tan, 255]))
+  await expect(page.getByText("Couldn't read that photo. Take it again.")).toHaveCount(0)
+  const kept = await key()
+  await page.evaluate(() => {
+    CanvasRenderingContext2D.prototype.getImageData = (_x: number, _y: number, w: number, h: number) => new ImageData(w, h)
+  })
+  await arm(page)
+  await page.locator('input[type=file]').setInputFiles(pngPhoto(100, 100, () => [...tan, 255]))
+  await expect(page.getByText("Couldn't read that photo. Take it again.")).toBeVisible()
+  expect(await key()).toBe(kept)
 })
 
 // Runs last: it rebuilds its project's build under that project's running preview server.

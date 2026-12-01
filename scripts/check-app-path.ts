@@ -1,12 +1,13 @@
-// Runs real photos through the field app's own Photo-screen code, in Chromium: the camera file is re-encoded
-// to the saved JPEG, the saved JPEG is decoded and ringed, hand-placed points stand in for the grower's taps
+// Runs real photos through the field app's own Photo-screen code, in Chromium, or with --webkit in WebKit (the
+// engine Safari is built on) to compare the two: the camera file is re-encoded to the saved JPEG, the saved
+// JPEG is decoded and ringed, hand-placed points stand in for the grower's taps
 // (scripts/grower.ts: tapping off rings on no tube, tapping each tube with no ring of its own, then tapping
 // every tube in label order, each tap one a finger can surely make), and the run is read. Each sample is also
 // read from a ring added by a tap on its point, as if the finder had missed that tube.
 // Each photo is also turned 180 degrees at full size, pixel for pixel with no re-encode, as if taken from
 // the other side, and run again with the same taps at the turned points. Per label the calls should match:
 // a borderline tube may go to held, but no tube may go from positive to negative or back.
-//   npx tsx scripts/check-app-path.ts <manifest.json> [overlay-dir] > <out.json>
+//   npx tsx scripts/check-app-path.ts <manifest.json> [overlay-dir] [--webkit] > <out.json>
 // The manifest is a list of photos:
 //   [{ "id": "kit17", "photo": "path/to/camera.jpg", "order": ["+", "-", "1", ..., "8"],
 //      "tubes": { "+": [x, y], "-": [x, y], "1": [x, y], ... } }]   // a point on each tube's liquid
@@ -16,7 +17,7 @@
 // outside this repo.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { chromium } from '@playwright/test'
+import { chromium, webkit } from '@playwright/test'
 import { createServer } from 'vite'
 import { LABELS, MIN_TUBES } from '../src/app/reader'
 
@@ -27,15 +28,15 @@ interface Entry {
   tubes: Record<string, [number, number]>
 }
 
-const [manifestPath, overlayDir] = process.argv.slice(2)
-if (!manifestPath) throw new Error('usage: check-app-path.ts <manifest.json> [overlay-dir] > <out.json>')
+const [manifestPath, overlayDir] = process.argv.slice(2).filter((a) => a !== '--webkit')
+if (!manifestPath) throw new Error('usage: check-app-path.ts <manifest.json> [overlay-dir] [--webkit] > <out.json>')
 const entries: Entry[] = JSON.parse(readFileSync(manifestPath, 'utf8'))
 for (const e of entries)
   if (e.order.length < MIN_TUBES || e.order.length > LABELS.length) throw new Error(`${e.id}: a run has ${MIN_TUBES} to ${LABELS.length} tubes, not ${e.order.length}`)
 
 const server = await createServer({ root: resolve(import.meta.dirname, '..'), logLevel: 'error', server: { port: 5132, strictPort: false } })
 await server.listen()
-const browser = await chromium.launch()
+const browser = await (process.argv.includes('--webkit') ? webkit : chromium).launch()
 try {
   const page = await browser.newPage()
   await page.addInitScript('globalThis.__name = (f) => f') // tsx names functions with a helper the page lacks
@@ -55,16 +56,24 @@ try {
         const names = e.order
         const camera = await (await fetch(`/__check/photo/${k}`)).blob()
 
-        // The same scene from the other side: the camera's pixels at full size in reverse order, which is a
-        // half turn, kept as a PNG so nothing is lost before the app's own encode.
-        const bitmap = await createImageBitmap(camera)
-        const c = new OffscreenCanvas(bitmap.width, bitmap.height)
+        // A canvas and its file, as both engines have them: WebKit here has no OffscreenCanvas.
+        const canvas = (width: number, height: number) => Object.assign(document.createElement('canvas'), { width, height })
+        const save = (c: HTMLCanvasElement, type: string, quality?: number) =>
+          new Promise<Blob>((done, fail) => c.toBlob((b) => (b ? done(b) : fail(new Error(`Couldn't save a ${type}`))), type, quality))
+
+        // The same scene from the other side: the camera's pixels at full size, upright as the app shows them, in
+        // reverse order, which is a half turn, kept as a PNG so nothing is lost before the app's own encode.
+        const el = new Image()
+        el.src = URL.createObjectURL(camera)
+        await el.decode()
+        const c = canvas(el.naturalWidth, el.naturalHeight)
         const ctx = c.getContext('2d')!
-        ctx.drawImage(bitmap, 0, 0)
+        ctx.drawImage(el, 0, 0)
+        URL.revokeObjectURL(el.src)
         const px = ctx.getImageData(0, 0, c.width, c.height)
         new Uint32Array(px.data.buffer).reverse()
         ctx.putImageData(px, 0, 0)
-        const turned = await c.convertToBlob({ type: 'image/png' })
+        const turned = await save(c, 'image/png')
 
         const run = async (file: Blob, flip: boolean) => {
           const img = await loadImage(await encodePhoto(file)) // the saved file, as the Photo screen reads it
@@ -96,7 +105,7 @@ try {
           }
           let overlay: string | undefined
           if (draw) {
-            const oc = new OffscreenCanvas(img.width, img.height)
+            const oc = canvas(img.width, img.height)
             const o = oc.getContext('2d')!
             o.putImageData(new ImageData(new Uint8ClampedArray(img.data), img.width, img.height), 0, 0)
             o.lineWidth = 3
@@ -108,7 +117,7 @@ try {
               o.fillStyle = o.strokeStyle
               o.fillText(`${reader.LABELS[j]}${{ pos: '+', neg: '-', held: '?' }[read.tubes[j].call]}`, r.x0, r.y0 - 6)
             })
-            const b = await oc.convertToBlob({ type: 'image/jpeg', quality: 0.85 })
+            const b = await save(oc, 'image/jpeg', 0.85)
             overlay = btoa(Array.from(new Uint8Array(await b.arrayBuffer()), (x) => String.fromCharCode(x)).join(''))
           }
           return {
