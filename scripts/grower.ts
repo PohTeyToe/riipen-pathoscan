@@ -41,17 +41,20 @@ export function grower(reader: Reader, width: number) {
   }
   /**
    * The ring the grower sees on each tube, or -1 for none: the ring a tap on the tube's point would take off.
-   * Failing that, the ring a tap there would label, if no other tube has that ring by the first test: the finder
-   * can find only the top of a bright tube's liquid, and the ring drawn there is still that tube's ring.
+   * Failing that, the ring a finger's tap there surely labels, if no other tube has that ring by the first
+   * test: the finder can find only the top of a bright tube's liquid, and the ring drawn there is still that
+   * tube's ring.
    */
   const seen = (tubes: Tube[], pts: Point[]) => {
     const on = pts.map((p) => {
       const k = reader.tubeAt(tubes, ...p, px, 'fix')
       return typeof k === 'number' && tubes[k].ring ? k : -1
     })
+    const labelled = (p: Point) => String(reader.tubeAt(tubes, ...p, px, 'label'))
     return pts.map((p, j) => {
-      const k = on[j] < 0 ? reader.tubeAt(tubes, ...p, px, 'label') : on[j]
-      return typeof k === 'number' && (k === on[j] || !on.includes(k)) ? k : -1
+      if (on[j] >= 0) return on[j]
+      const k = reader.tubeAt(tubes, ...p, px, 'label')
+      return typeof k === 'number' && !on.includes(k) && steady(labelled, String(k), p) ? k : -1
     })
   }
   /** Tube k's ring as the screen numbers it: its place among the rings, from 1. */
