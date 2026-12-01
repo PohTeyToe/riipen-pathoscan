@@ -73,13 +73,13 @@ The CSV (`src/app/csv.ts`) has one row per tube. Each row repeats the field name
 | Command | What it does | What it prints or writes |
 |---|---|---|
 | `npm run eval` | Refits the curve and the fixed cut on 600 synthetic runs, scores 2,000 others, sweeps light, exposure and pH | A `fit` line and a `test` line, then rewrites `data/eval.json` |
-| `npm run eval:real` | Scores both readers on the public SARS-CoV-2 photos in `public/real/` | Two JSON lines, then rewrites `data/real-eval.json` |
+| `npm run eval:real` | Scores both readers on the public SARS-CoV-2 photos in `public/real/` | Rewrites `data/real-eval.json` and prints two JSON lines of totals |
 | `npx tsx scripts/lamp-sweep.ts` | Synthetic runs through the app's own photo path in Chromium under lamps and exposure changes (below). The full table takes about an hour | A table on the screen. `--json` saves every read |
 | `npx tsx scripts/check-app-path.ts <manifest.json> > out.json` | Real photos through the app's own photo path in Chromium, upright and turned 180 degrees, with taps at points you give | A line per photo on the screen, the reads as JSON |
 | `npx tsx scripts/read-runs.ts <manifest.json> > out.json` | A batch of photos with named tubes and control groups, read without the app's photo path | The reads as JSON |
 | `npm run measure -- <photo>` | One photo: what the finder and each reader see | A table on the screen |
 
-Both `eval` commands rewrite their result files. If only the date and the run time change, the numbers reproduced, and `git checkout -- data/` puts the files back. `scripts/grower.ts` is the grower's taps for `check-app-path.ts` and `lamp-sweep.ts`: it calls the Photo screen's own tap functions, so the scripts tap as the app does. The manifest format is at the top of each script. Keep manifests, photos and output for anyone's private photos outside this repo.
+Both `eval` commands rewrite their result files. If only the date and the run time change, the numbers reproduced, and `git checkout -- data/eval.json data/real-eval.json` puts the files back. `scripts/grower.ts` is the grower's taps for `check-app-path.ts` and `lamp-sweep.ts`: it calls the Photo screen's own tap functions, so the scripts tap as the app does. The manifest format is at the top of each script. Keep manifests, photos and output for anyone's private photos outside this repo.
 
 PathoScan's own photos have also been read with `check-app-path.ts` and `read-runs.ts`. Those photos and results stay in the project's private reports, not in this repo.
 
