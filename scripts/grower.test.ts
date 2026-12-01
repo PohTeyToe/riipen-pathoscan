@@ -53,25 +53,40 @@ describe("the grower's taps", () => {
   })
 })
 
-describe("the grower's finger: every tap does the same within 2 CSS px of where it lands, or the photo fails", () => {
+describe("the grower's finger: every tap does the same within 2 CSS px of where it lands, zoomed in if need be, or the photo fails", () => {
   const pts = [40, 140, 240].map((x) => at(x, 100))
-  it('10: fails a photo whose stray ring comes off only on a strip thinner than a finger', () => {
-    // A fleck 1 px wide, half a pixel from a tube: off the fleck, a tap beside it is as near the tube.
+  it('10: takes off a stray ring that comes off at fit only on a strip thinner than a finger by zooming in, and fails a photo where even zoomed in no spot is finger-sized', () => {
+    // A fleck 1 px wide, half a pixel from a tube: at fit, off the fleck, a tap beside it is as near the tube.
+    // Zoomed in, the fleck is 2 px wide and a pixel from the tube.
     const found = [tube(40, 100), box(43.5, 98, 44.5, 102), tube(140, 100), tube(240, 100)]
-    expect(grower(reader, W).fixRings(found, pts)).toEqual({ error: 'no finger-sized spot takes off ring 2', removed: 0, added: 0 })
+    const g = grower(reader, W)
+    expect(g.fixRings(found, pts)).toEqual({ tubes: [found[0], found[2], found[3]], removed: 1, added: 0 })
+    expect(g.zoomed).toBe(1)
+    // Half that size, a quarter of a pixel from the tube: zoomed in it is as thin as the fleck above at fit.
+    const thinner = [tube(40, 100), box(43.25, 99, 43.75, 101), tube(140, 100), tube(240, 100)]
+    const h = grower(reader, W)
+    expect(h.fixRings(thinner, pts)).toEqual({ error: 'no finger-sized spot takes off ring 2', removed: 0, added: 0 })
+    expect(h.zoomed).toBe(0)
   })
-  it('takes off a fleck 2 px wide a pixel from a tube with a tap beyond it', () => {
+  it('takes off a fleck 2 px wide a pixel from a tube with a tap beyond it, at fit', () => {
     const found = [tube(40, 100), box(44, 97, 46, 102), tube(140, 100), tube(240, 100)]
-    const fixed = grower(reader, W).fixRings(found, pts)
+    const g = grower(reader, W)
+    const fixed = g.fixRings(found, pts)
     expect(fixed).toMatchObject({ removed: 1, added: 0 })
     if (!('error' in fixed)) expect(fixed.tubes).toEqual([found[0], found[2], found[3]])
+    expect(g.zoomed).toBe(0)
   })
-  it('12: fails a photo whose missed tube sits where a slip of the finger would take off its neighbour', () => {
-    // The missed tube's point is 6 px from the ringed tube beside it: a tap there adds a ring, but 2 px nearer
-    // the neighbour it would take the neighbour's ring off.
+  it('12: rings a missed tube that sits, at fit, where a slip of the finger would take off its neighbour by zooming in, and fails one too close even zoomed in', () => {
+    // The missed tube's point is 9 px from the middle of the ringed tube beside it, 0.4 px past its drawn ring:
+    // at fit a tap there adds a ring, but 2 px nearer the neighbour it would take the neighbour's ring off.
+    // Zoomed in, the drawn ring's line and the finger cover half as much of the photo.
     const found = [tube(40, 100), tube(140, 100), tube(240, 100)]
-    const fixed = grower(reader, W).fixRings(found, [...pts, at(49, 100)])
-    expect(fixed).toEqual({ error: 'no finger-sized tap on tube 4 rings it (a tap there: +)', removed: 0, added: 0 })
+    const g = grower(reader, W)
+    const fixed = g.fixRings(found, [...pts, at(49, 100)])
+    expect(fixed).toMatchObject({ removed: 0, added: 1 })
+    expect(g.zoomed).toBe(1)
+    // At 48.8 px, a slip reaches the neighbour's drawn ring even zoomed in.
+    expect(grower(reader, W).fixRings(found, [...pts, at(48.8, 100)])).toEqual({ error: 'no finger-sized tap on tube 4 rings it (a tap there: +)', removed: 0, added: 0 })
   })
   it('refuses an aim 2 px from a spot that means neither tube, and passes only aims a dense check of the finger passes', () => {
     // A tube 20 px wide and a fleck 1 px wide 4.65 px from it, and a tube far off. A tap at (101.46, 100.39) means

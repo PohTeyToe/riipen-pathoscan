@@ -2,7 +2,8 @@
 // engine Safari is built on) to compare the two: the camera file is re-encoded to the saved JPEG, the saved
 // JPEG is decoded and ringed, hand-placed points stand in for the grower's taps
 // (scripts/grower.ts: tapping off rings on no tube, tapping each tube with no ring of its own, then tapping
-// every tube in label order, each tap one a finger can surely make), and the run is read. Each sample is also
+// every tube in label order, each tap one a finger can surely make, zoomed in where none at fit is; `zoomed`
+// counts those taps), and the run is read. Each sample is also
 // read from a ring added by a tap on its point, as if the finder had missed that tube.
 // Each photo is also turned 180 degrees at full size, pixel for pixel with no re-encode, as if taken from
 // the other side, and run again with the same taps at the turned points. Per label the calls should match:
@@ -82,18 +83,20 @@ try {
             return flip ? [img.width - 1 - x, img.height - 1 - y] : [x, y]
           }
           const pts = names.map(pt)
-          const { fixRings, label } = taps.grower(reader, img.width)
+          const grower = taps.grower(reader, img.width)
           const found = reader.findRings(img)
-          const fixed = fixRings(found, pts)
-          if ('error' in fixed) return { error: fixed.error, found: found.length, removed: fixed.removed, added: fixed.added }
+          const fixed = grower.fixRings(found, pts)
+          if ('error' in fixed) return { error: fixed.error, found: found.length, removed: fixed.removed, added: fixed.added, zoomed: grower.zoomed }
           const { tubes, removed, added } = fixed
           // Labelled and read as Continue reads them: the rings in label order, the roles from that order.
           const labelled = (ts: typeof tubes, seen = found) => {
-            const order = label(ts, pts, seen)
+            const order = grower.label(ts, pts, seen)
             return typeof order === 'string' ? order : { order, read: reader.readTubes(img, order.map((k) => ts[k]), reader.ROLES.slice(0, order.length)) }
           }
           const done = labelled(tubes)
-          if (typeof done === 'string') return { error: done, found: found.length, removed, added }
+          // The taps that needed the photo zoomed in, fixing and labelling.
+          const zoomed = grower.zoomed
+          if (typeof done === 'string') return { error: done, found: found.length, removed, added, zoomed }
           const { order, read } = done
           // Each sample's tube as if the finder had missed it, so with no box for it, ringed by a tap on its point:
           // the call a placed ring gives.
@@ -125,6 +128,7 @@ try {
             found: found.length,
             removed,
             added,
+            zoomed,
             status: read.status,
             flags: read.flags,
             held: read.tubes.filter((t, j) => reader.ROLES[j] === 'sample' && t.call === 'held').length,
@@ -157,7 +161,8 @@ try {
     const posNeg = calls && Object.keys(calls).filter((l) => ['pos neg', 'neg pos'].includes(calls[l]))
     photos.push({ id: e.id, photo: e.photo, calls, posNeg, ...out })
     const same = calls && Object.values(calls).every((c) => c.split(' ')[0] === c.split(' ')[1])
-    console.error(`${e.id}: ${'error' in out.upright ? out.upright.error : `${out.upright.held} held`}, turned ${!calls ? 'not read' : posNeg!.length ? `POS-NEG CHANGE ${posNeg}` : same ? 'same' : 'same but for held'}`)
+    const zoomed = [out.upright, out.turned].map((o) => o.zoomed).join(' and ')
+    console.error(`${e.id}: ${'error' in out.upright ? out.upright.error : `${out.upright.held} held`}${zoomed === '0 and 0' ? '' : `, ${zoomed} taps zoomed in`}, turned ${!calls ? 'not read' : posNeg!.length ? `POS-NEG CHANGE ${posNeg}` : same ? 'same' : 'same but for held'}`)
   }
   process.stdout.write(JSON.stringify({ photos }, null, 1) + '\n')
 } finally {

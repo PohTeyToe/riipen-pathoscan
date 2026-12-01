@@ -46,6 +46,13 @@ export function ringShape(r: Region, width: number) {
  */
 export const SLIP_PX = 2
 
+/**
+ * How much larger the Photo screen shows the photo when zoomed in than at fit. A finger then covers that many
+ * times fewer photo pixels, so a tap can pick a tube that a tap at fit can't tell from its neighbour. Every tap
+ * passes tubeAt the photo pixels per CSS pixel it was made at, so the rule is the same at either size.
+ */
+export const ZOOM = 2
+
 /** How far (x, y) is outside a tube's own pixels, its found box or an added ring's disc; below 0, how far inside. */
 export function edge(r: Region, x: number, y: number) {
   if (r.r !== undefined) return Math.hypot(x - r.cx, y - r.cy) - r.r

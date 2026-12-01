@@ -62,6 +62,8 @@ interface Read {
   kinds?: string[]
   /** The run's own exposure, before the job's step. */
   ev?: number
+  /** How many of the grower's taps needed the photo zoomed in. */
+  zoomed?: number
 }
 
 const LAYOUTS: Layout[] = ['row', '2x5']
@@ -147,7 +149,7 @@ async function worker(queue: Job[]) {
         const img = await loadImage(await encodePhoto(await canvas.convertToBlob({ type: 'image/png' })))
 
         // The grower's taps: the rings in label order, or why there are none.
-        const tap = async (): Promise<{ error: string } | { rings: Region[]; order: number[] }> => {
+        const tap = async (): Promise<{ error: string; zoomed?: number } | { rings: Region[]; order: number[]; zoomed?: number }> => {
           if (ownTaps) {
             // That build's rule; its tapRings took a reach before Nov 27 (no ringShape), the photo's width after.
             const old = reader as unknown as {
@@ -175,13 +177,15 @@ async function worker(queue: Job[]) {
           // The root's grower: this one gives tubes and a label order or why not; before, rings and an order or null.
           type Old = (r: typeof reader, w: number) => { fixRings: (f: Region[], p: [number, number][]) => { error: string } | { rings: Region[] }; label: (r: Region[], p: [number, number][], f: Region[]) => number[] | null }
           const grower: typeof import('./grower')['grower'] | Old = (await load('/scripts/grower.ts')).grower
-          const { fixRings, label } = grower(reader, img.width) as unknown as ReturnType<Old>
+          const g = grower(reader, img.width) as unknown as ReturnType<Old> & { zoomed?: number }
           const found = reader.findRings(img)
-          const fixed = fixRings(found, pts) as { error: string } | { rings: Region[] } | { tubes: Region[] }
-          if ('error' in fixed) return { error: fixed.error }
+          const fixed = g.fixRings(found, pts) as { error: string } | { rings: Region[] } | { tubes: Region[] }
+          if ('error' in fixed) return { error: fixed.error, zoomed: g.zoomed }
           const rings = 'tubes' in fixed ? fixed.tubes : fixed.rings
-          const order = label(rings, pts, found) as number[] | string | null
-          return order === null ? { error: 'taps did not give one ring per tube' } : typeof order === 'string' ? { error: order } : { rings, order }
+          const order = g.label(rings, pts, found) as number[] | string | null
+          // The taps that needed the photo zoomed in: none on a root from before the Photo screen could zoom.
+          const zoomed = g.zoomed
+          return order === null ? { error: 'taps did not give one ring per tube' } : typeof order === 'string' ? { error: order, zoomed } : { rings, order, zoomed }
         }
         const tapped = await tap()
         if ('error' in tapped) return tapped
@@ -197,6 +201,7 @@ async function worker(queue: Job[]) {
           roles: run.tubes.map((t) => t.role),
           kinds: run.tubes.map((t) => t.kind),
           ev: own,
+          zoomed: tapped.zoomed,
         }
       },
       { job, synthUrl, ownTaps },
@@ -263,7 +268,8 @@ const table = (title: string, t: Record<string, Row>) => {
       `${k.padEnd(30)} ${String(r.samples).padStart(7)} ${String(r.wrong).padStart(6)} ${String(r.flips).padStart(6)} ${vs ? String(r.newly).padStart(6) + ' ' : ''}${pct(r).padStart(6)} ${String(r.failed).padStart(7)} ${String(r.errors).padStart(7)}`,
     )
 }
-console.error(`root ${root}, ${seeds.length} seeds, ${jobs.length} photos, ${Math.round((Date.now() - t0) / 1000)} s; taps by ${taps}`)
+const zoomedIn = [...results.values()].filter((r) => r.zoomed && !r.error).length
+console.error(`root ${root}, ${seeds.length} seeds, ${jobs.length} photos, ${Math.round((Date.now() - t0) / 1000)} s; taps by ${taps}; ${zoomedIn} read with a tap zoomed in`)
 if (process.argv.includes('--rows')) table('change', rows)
 table('family', families)
 table('even light, by own exposure', evenBy)
