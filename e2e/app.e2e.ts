@@ -2249,8 +2249,6 @@ test('a phone-sized photo is read a little at a time: the count goes up as the s
   const counting = seen.filter(([, text]) => /[1-9]/.test(text))
   expect(new Set(counting.map(([, text]) => text)).size, 'the count went up in steps').toBeGreaterThanOrEqual(3)
   expect(counting.length, 'frames drawn while the count went up').toBeGreaterThanOrEqual(5)
-  const gaps = counting.slice(1).map(([t], i) => t - counting[i][0])
-  test.info().annotations.push({ type: 'longest wait between frames while counting', description: `${Math.round(Math.max(...gaps))} ms` })
 
   // The same file as before: the strips change when the page gets a turn, never a pixel.
   const { photoKey } = (await storedRun(page, id)) as { photoKey: string }
