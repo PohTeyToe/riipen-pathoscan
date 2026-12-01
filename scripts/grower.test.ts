@@ -85,6 +85,10 @@ describe("the grower's finger: every tap does the same within 2 CSS px of where 
       for (let i = -40; i <= 40; i++) for (let j = -40; j <= 40; j++) if (i * i + j * j <= 1600 && means(x + i / 20, y + j / 20, stage) !== k) return false
       return true
     }
+    // A fleck inside the tube 1 px from an aim, clear of the finger's rim: a tap on it is on two tubes.
+    const fleck = reader.tubesOf([box(80, 90, 100, 110), box(90.8, 99.8, 91.2, 100.2), box(300, 90, 320, 110)])
+    expect(reader.tubeAt(fleck, ...at(91, 100), W, P, 'fix')).toBe('two')
+    expect(sure(fleck, at(90, 100), 'fix')).toBe(false)
     const passed: string[] = []
     for (const stage of ['fix', 'label'] as const)
       for (let x = 92; x <= 112; x++) for (let y = 94; y <= 110; y++) if (sure(tubes, at(x, y), stage) && !dense(x, y, stage)) passed.push(`${stage} (${x}, ${y})`)

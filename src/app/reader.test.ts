@@ -215,6 +215,8 @@ describe('fixing rings by taps', () => {
     expect(boxes([10, 10, 19.9, 10, 4])).toEqual([true, true, true, true, true])
     expect(boxes([10, 10, 20, 10, 4])).toEqual([true, true, false, true, true])
     expect(boxes([10, 30])).toEqual([true, true])
+    // Tubes barely filled, wider than tall, and one tube nearly twice as wide and tall as the rest: one tube each.
+    expect(tubesOf([6, 6, 11.5, 6, 6].map((w, i) => tube(40 * i, 100, 40 * i + w, 100 + (w * 2) / 3))).map((t) => t.keep)).toEqual([true, true, true, true, true])
   })
   it('does nothing on a tap on two tubes, and says so', () => {
     const tubes = tubesOf([tube(20, 60, 60, 100), tube(50, 80, 90, 120), tube(200, 60, 240, 100)])
