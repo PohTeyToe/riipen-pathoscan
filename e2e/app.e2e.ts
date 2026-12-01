@@ -322,32 +322,72 @@ async function newRun(page: Page, field: string) {
 const arm = (page: Page) => expect.poll(async () => (await page.clock.runFor(1100), page.locator('[data-arming]').count())).toBe(0)
 
 /**
- * A new run, through the guide to the Photo screen. Each step shows its own picture, loaded, and fits the screen,
- * with nothing off to the side and its main button in view. With `scrolls`, a step may be taller than the screen.
- * Returns the pictures.
+ * What a grower needs of the guide step on screen, at the page's size. Nothing is off to the side and the page itself
+ * doesn't scroll: a step taller than the screen scrolls on its own, above the actions, and only once its picture has
+ * shrunk to its 6rem. The main button, and the timer on a timer step once scrolled to, are wholly on the screen and
+ * clear of the actions. With `fits`, the step fits with no scrolling at all.
  */
-async function toPhoto(page: Page, field: string, { scrolls = false } = {}) {
-  await newRun(page, field)
-  const pictures = new Set<string>()
+async function checkStep(page: Page, at: string, { fits = false } = {}) {
+  const got = await page.evaluate(() => {
+    const box = (e: Element) => e.getBoundingClientRect()
+    const body = document.querySelector('main.body')!
+    const actions = document.querySelector('.actions')!
+    const timer = body.querySelector('.timer')
+    timer?.scrollIntoView({ block: 'nearest' })
+    return {
+      screen: { top: 0, bottom: innerHeight, left: 0, right: innerWidth },
+      pageScrolls: [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight],
+      sideways: body.scrollWidth - body.clientWidth,
+      scrolls: body.scrollHeight - body.clientHeight,
+      sixRem: 6 * parseFloat(getComputedStyle(document.documentElement).fontSize),
+      picture: box(body.querySelector('.picture')!).height,
+      body: box(body).top,
+      actions: box(actions).top,
+      main: box(actions.querySelector('.btn:not(.ghost)')!).toJSON() as DOMRect,
+      timer: timer && (box(timer).toJSON() as DOMRect),
+    }
+  })
+  expect(got.pageScrolls, `${at}: the page scrolls`).toEqual([0, 0])
+  expect(got.sideways, `${at}: the step scrolls sideways`).toBeLessThanOrEqual(0)
+  if (fits) expect(got.scrolls, `${at}: the step is taller than the screen`).toBeLessThanOrEqual(0)
+  expect(got.picture, `${at}: the picture`).toBeGreaterThanOrEqual(got.sixRem - 0.5)
+  if (got.scrolls > 0) expect(got.picture, `${at}: the step scrolls before its picture has shrunk`).toBeLessThanOrEqual(got.sixRem + 0.5)
+  const within = (b: DOMRect, top: number, bottom: number) => b.top >= top - 0.5 && b.bottom <= bottom + 0.5 && b.left >= 0 && b.right <= got.screen.right
+  expect(within(got.main, got.actions, got.screen.bottom), `${at}: the main button is off the screen`).toBe(true)
+  if (got.timer) expect(within(got.timer, got.body, got.actions), `${at}: the timer can't be scrolled clear of the actions`).toBe(true)
+}
+
+/** The guide steps on screen now, and the screen after Start timer on a timer step, checked by `check`. Ends on the Photo screen. */
+async function walkGuide(page: Page, check: (at: string) => Promise<void>) {
   for (let i = 1; i <= steps; i++) {
     await expect(page.getByText(`Step ${i} of ${steps}`)).toBeVisible()
-    const picture = page.getByRole('main').getByRole('img')
-    await expect(picture).toHaveAccessibleName(/\w+ \w+ \w+/)
-    expect(await loadedWidth(picture)).toBeGreaterThan(0)
-    pictures.add(await picture.evaluate((img: HTMLImageElement) => img.src))
-    const { side, below } = await page.evaluate(() => ({ side: document.documentElement.scrollWidth - innerWidth, below: document.documentElement.scrollHeight - innerHeight }))
-    expect(side, `step ${i} scrolls sideways`).toBeLessThanOrEqual(0)
-    if (!scrolls) expect(below, `step ${i} is taller than the screen`).toBeLessThanOrEqual(0)
-    await expect(page.locator('.actions .btn:not(.ghost)'), `step ${i}'s main button`).toBeInViewport({ ratio: 1 })
+    await check(`step ${i}`)
     await arm(page)
     if (await page.getByRole('button', { name: 'Start timer' }).isVisible()) {
       await page.getByRole('button', { name: 'Start timer' }).click()
       await expect(page.getByRole('button', { name: 'Done' })).toBeVisible()
+      await check(`step ${i}, its timer started`)
       await arm(page)
     }
     await page.getByRole('button', { name: 'Done' }).click()
   }
   await expect(page.getByRole('heading', { name: 'Take photo', exact: true })).toBeVisible()
+}
+
+/**
+ * A new run, through the guide to the Photo screen. Each step shows its own picture, loaded, and fits the screen
+ * (checkStep), before and after its timer starts. With `fits` false, a step may scroll. Returns the pictures.
+ */
+async function toPhoto(page: Page, field: string, { fits = true } = {}) {
+  await newRun(page, field)
+  const pictures = new Set<string>()
+  await walkGuide(page, async (at) => {
+    const picture = page.getByRole('main').getByRole('img')
+    await expect(picture).toHaveAccessibleName(/\w+ \w+ \w+/)
+    expect(await loadedWidth(picture)).toBeGreaterThan(0)
+    pictures.add(await picture.evaluate((img: HTMLImageElement) => img.src))
+    await checkStep(page, at, { fits })
+  })
   await arm(page)
   await expect(page.locator('input[type=file]')).toBeEnabled()
   expect(pictures.size).toBe(steps)
@@ -378,10 +418,33 @@ for (const [width, height] of [
     await toPhoto(page, 'iPhone')
   })
 
-test('on an iPhone SE in Safari, 375 x 548, a step taller than the screen scrolls down only, with its main button in view', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 548 })
+// Phones 375 and 390 wide at every 20 px of height from 540 (an SE in Safari) to 940, a Pro Max, two small
+// Androids, a phone on its side, and an iPhone 14 in Safari with its text made 125% and 150% as large. Widest and
+// tallest first, since WebKit here lays a page out again for a larger screen only once it reloads.
+const sizes = [
+  { width: 844, height: 390 },
+  { width: 430, height: 932 },
+  ...[390, 375].flatMap((width) => Array.from({ length: 21 }, (_, i) => ({ width, height: 940 - 20 * i }))),
+  { width: 360, height: 740 },
+  { width: 360, height: 640 },
+  { width: 390, height: 664, text: 125 },
+  { width: 390, height: 664, text: 150 },
+]
+
+test('at every phone size, each guide step shows its timer and main button clear of the actions, scrolled to if the step is taller than the screen', async ({ page }) => {
+  test.setTimeout(240_000)
   await page.goto('/app.html')
-  await toPhoto(page, 'iPhone SE', { scrolls: true })
+  await newRun(page, 'Sizes')
+  await walkGuide(page, async (at) => {
+    for (const { width, height, text = 100 } of sizes) {
+      const was = page.viewportSize()!
+      await page.setViewportSize({ width, height })
+      if (width > was.width || height > was.height) await page.reload()
+      await page.locator('.actions').waitFor()
+      await page.evaluate((text) => (document.documentElement.style.fontSize = `${text}%`), text)
+      await checkStep(page, `${at}, ${width} x ${height}${text === 100 ? '' : `, text at ${text}%`}`)
+    }
+  })
 })
 
 /**
@@ -399,6 +462,21 @@ async function doubleTap(page: Page, target: Locator, ms: number, opened: Locato
 
 /** Stops the page's clock: from here on, time passes only by runFor. */
 const pauseClock = async (page: Page) => page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
+
+/**
+ * Once the page has run the effects of what it last drew. React runs them in a task of its own, posted as a message,
+ * which the clock doesn't control and WebKit can leave until after the test's next steps. A message posted now
+ * comes after it.
+ */
+const effectsRun = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        const { port1, port2 } = new MessageChannel()
+        port1.onmessage = () => done()
+        port2.postMessage(null)
+      }),
+  )
 
 /** The steps the run has finished, once any write a tap started is stored. */
 async function finished(page: Page) {
@@ -489,19 +567,17 @@ test('a new step takes no tap until it has been in view for a second, whether th
   await expect(page.getByText(`Step 2 of ${steps}`)).toBeVisible()
   await page.clock.runFor(10_000)
   await expect(start).toBeDisabled()
-  const shownAt = await page.evaluate(() => Date.now())
+  await effectsRun(page)
   await setVisible(page, true)
   await page.clock.runFor(900)
   await expect(start).toBeDisabled()
-  // About a second after it shows. In WebKit the step's own effects can still be waiting to run when the page
-  // shows, and run during the 900 ms above: its second then starts that much later. So the clock moves on in
-  // steps until the button takes a tap, which must be within two seconds of showing.
-  await expect.poll(async () => (await page.clock.runFor(100), start.isEnabled()), { timeout: 10_000 }).toBe(true)
-  expect(await page.evaluate(() => Date.now()) - shownAt).toBeLessThanOrEqual(2000)
+  await page.clock.runFor(200)
+  await expect(start).toBeEnabled()
 
   // Hidden 600 ms into Done's wait: back in view, the wait starts again.
   await start.click()
   await expect(done).toBeVisible()
+  await effectsRun(page)
   await page.clock.runFor(600)
   await setVisible(page, false)
   await page.clock.runFor(10_000)
@@ -528,7 +604,7 @@ for (const [width, height] of [
   test(`on a ${width} x ${height} phone, a tall photo is as wide as the screen, and scrolled to its end the last tube is clear of the actions, on the photo and the result`, async ({ page }) => {
     await page.setViewportSize({ width, height })
     await page.goto('/app.html')
-    await toPhoto(page, 'Tall photo')
+    await toPhoto(page, 'Tall photo', { fits: height > 640 }) // at 640, steps 2, 7 and 9 scroll a little
     const photo = syntheticPhoto('2x5', { above: 150 }) // 500 x 990: the tubes low in a photo taller than 9:16
     await page.locator('input[type=file]').setInputFiles(photo.file)
     await expect(page.getByRole('heading', { name: '10 tubes', exact: true })).toBeVisible()
