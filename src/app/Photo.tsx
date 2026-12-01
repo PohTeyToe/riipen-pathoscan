@@ -47,7 +47,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
   const [shot, setShot] = useState<{ url: string; img: Img }>()
   /** The tubes, one per ring on show (reader.tubeAt): the finder's boxes, then what the taps leave. */
   const [tubes, setTubes] = useState<Region[]>([])
-  /** The finder's boxes, on show or not: liquid it saw, which a tap off them can't give to another ring. */
+  /** The finder's boxes, on show or not: each owns the taps inside it (reader.tubeAt). */
   const [found, setFound] = useState<Region[]>([])
   /** The tubes before each change while fixing, the last change last: Undo takes it back. */
   const [undo, setUndo] = useState<Region[][]>([])
