@@ -14,6 +14,9 @@ export default defineConfig({
   testDir: 'e2e',
   testMatch: '*.e2e.ts',
   timeout: 60_000,
+  // One test at a time, the projects one after the other: beside the Chromium project on a busy machine, WebKit on
+  // Windows stalls (clicks that never land, pages that never set up), while alone it passes.
+  workers: 1,
   projects: projects.map(({ name, device, port, dist }) => ({ name, use: { ...device, baseURL: `http://localhost:${port}` }, metadata: { dist } })),
   webServer: projects.map(({ port, dist, build }) => ({
     command: `${build} && npx vite preview --outDir ${dist} --port ${port} --strictPort`,

@@ -485,11 +485,15 @@ test('a new step takes no tap until it has been in view for a second, whether th
   await expect(page.getByText(`Step 2 of ${steps}`)).toBeVisible()
   await page.clock.runFor(10_000)
   await expect(start).toBeDisabled()
+  const shownAt = await page.evaluate(() => Date.now())
   await setVisible(page, true)
   await page.clock.runFor(900)
   await expect(start).toBeDisabled()
-  await page.clock.runFor(200)
-  await expect(start).toBeEnabled()
+  // About a second after it shows. In WebKit the step's own effects can still be waiting to run when the page
+  // shows, and run during the 900 ms above: its second then starts that much later. So the clock moves on in
+  // steps until the button takes a tap, which must be within two seconds of showing.
+  await expect.poll(async () => (await page.clock.runFor(100), start.isEnabled()), { timeout: 10_000 }).toBe(true)
+  expect(await page.evaluate(() => Date.now()) - shownAt).toBeLessThanOrEqual(2000)
 
   // Hidden 600 ms into Done's wait: back in view, the wait starts again.
   await start.click()
@@ -909,6 +913,8 @@ for (const [light, lamp, from] of [
 async function readPhoto(page: Page, photo: ReturnType<typeof syntheticPhoto>) {
   await page.locator('input[type=file]').setInputFiles(photo.file)
   await expect(page.getByRole('heading', { name: /tubes$/ })).toBeVisible()
+  // The rings are drawn once the photo has loaded, which in WebKit can be after the heading shows.
+  await expect(page.locator('.shot svg')).toBeVisible()
   const rings = await page.locator('.shot ellipse').evaluateAll((els) => els.map((e) => [Number(e.getAttribute('cx')), Number(e.getAttribute('cy'))]))
   for (const tube of photo.tubes) if (!rings.some(([x, y]) => Math.hypot(x - tube[0], y - tube[1]) < 30)) await tapPhoto(page, photo.size, tube)
   await expect(page.getByRole('heading', { name: '10 tubes', exact: true })).toBeVisible()
