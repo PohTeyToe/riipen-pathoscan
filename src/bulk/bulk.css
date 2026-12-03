@@ -599,6 +599,9 @@ table.readings.all {
   }
   .readings thead th {
     font-size: inherit;
+  }
+  /* Fixed columns: a heading wider than its column breaks rather than run into the next. */
+  .readings.all thead th {
     overflow-wrap: anywhere;
   }
   .col-photo {
