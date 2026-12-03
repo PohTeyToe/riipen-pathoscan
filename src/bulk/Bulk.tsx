@@ -239,7 +239,8 @@ export function Bulk({ batch }: { batch: Batch }) {
             <ol>
               {items.map((i) => (
                 <li key={i.id} id={`q-${i.seq}`}>
-                  <button type="button" aria-current={i === cur || undefined} className={i.status} onClick={() => setCurrent(i.id)}>
+                  {/* A click leaves the keys with the photo, so Enter goes on meaning its step's main button. */}
+                  <button type="button" aria-current={i === cur || undefined} className={i.status} onMouseDown={(e) => e.preventDefault()} onClick={() => setCurrent(i.id)}>
                     <span className="name" title={i.path}>
                       {i.path.slice(folder.length)}
                     </span>

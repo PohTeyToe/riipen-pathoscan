@@ -1,11 +1,13 @@
 import { memo, useEffect, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Batch, State } from './batch'
+import { BAND } from '../app/reader'
 import { Pick } from './Pick'
 import {
   CALL_WORD,
   differences,
   FATE_WORD,
+  gapDegrees,
   HEADINGS,
   judge,
   LABELLED_WORD,
@@ -83,7 +85,8 @@ export function Table({ batch, state, open }: { batch: Batch; state: State; open
         {read.length > 0 && (
           <p className="lead">
             {plural(sum.valid, 'valid run')}, {plural(sum.invalid, 'invalid run')}
-            {sum.notRead > 0 && `, ${plural(sum.notRead, 'photo')} the reader asked to retake`}. {plural(sum.samples, 'sample')}.
+            {sum.notRead > 0 && `, ${plural(sum.notRead, 'photo')} the reader asked to retake`}. {plural(sum.samples, 'sample')}
+            {sum.held > 0 && `, ${n(sum.held)} of them held for a person to read`}.
           </p>
         )}
         {(left.label > 0 || left.opening > 0 || left.error.length > 0 || left.out > 0) && (
@@ -119,7 +122,7 @@ export function Table({ batch, state, open }: { batch: Batch; state: State; open
                 <dd>{n(v.agree)}</dd>
               </div>
               <div>
-                <dt>Held for a person to read</dt>
+                <dt>Held, so not compared</dt>
                 <dd>{n(v.held)}</dd>
               </div>
               <div>
@@ -174,8 +177,8 @@ export function Table({ batch, state, open }: { batch: Batch; state: State; open
                 <th scope="col">Photo</th>
                 <th scope="col">Tube</th>
                 <th scope="col">Picture</th>
-                <th scope="col">Place between controls</th>
                 <th scope="col">Reader's call</th>
+                <th scope="col">Why</th>
                 <th scope="col">Your result</th>
                 <th scope="col">Gap between controls</th>
               </tr>
@@ -192,8 +195,8 @@ export function Table({ batch, state, open }: { batch: Batch; state: State; open
                   <td>
                     <img src={r.item.crops?.[r.i]} alt="" />
                   </td>
-                  <td className="num place">{place(r)}</td>
                   <td className={`call ${r.call}`}>{CALL_WORD[r.call]}</td>
+                  <td className="why">{r.why}</td>
                   <td>
                     <strong>{OWN_WORD[r.own!]}</strong>
                   </td>
@@ -209,12 +212,13 @@ export function Table({ batch, state, open }: { batch: Batch; state: State; open
         <>
           <h3>Every reading</h3>
           <p className="note quiet">
-            Place between controls: where the tube's colour sits between the negative control (0%, pink) and the positive control (100%, yellow). Gap between controls: how far apart the
-            two controls' colours are, in degrees of hue; the reader needs at least {MIN_GAP}°.
+            Why: the reader's own words, as the field app gives them. It calls a sample Positive at {pct(BAND.hi)} or more like the positive control, Negative at {pct(1 - BAND.lo)}{' '}
+            or more like the negative control. Any other sample it holds, and says why. Gap between controls: how far apart the two controls' colours are, in degrees of hue;
+            the reader needs at least {MIN_GAP}°.
           </p>
           <table className="readings all">
             <colgroup>
-              {['photo', 'run', 'gap', 'tube', 'picture', 'place', 'call', 'why', 'own', 'verdict'].map((c) => (
+              {['photo', 'run', 'gap', 'tube', 'picture', 'call', 'why', 'own', 'verdict'].map((c) => (
                 <col key={c} className={`col-${c}`} />
               ))}
             </colgroup>
@@ -225,9 +229,8 @@ export function Table({ batch, state, open }: { batch: Batch; state: State; open
                 <th scope="col">Gap between controls</th>
                 <th scope="col">Tube</th>
                 <th scope="col">Picture</th>
-                <th scope="col">Place between controls</th>
                 <th scope="col">Reader's call</th>
-                <th scope="col">Why held</th>
+                <th scope="col">Why</th>
                 <th scope="col">Your result</th>
                 <th scope="col">Comparison</th>
               </tr>
@@ -238,7 +241,7 @@ export function Table({ batch, state, open }: { batch: Batch; state: State; open
             {shown < groups.length && (
               <tbody>
                 <tr>
-                  <td colSpan={10} className="quiet">
+                  <td colSpan={9} className="quiet">
                     Showing {n(shown)} of {plural(groups.length, 'photo')}…
                   </td>
                 </tr>
@@ -251,8 +254,8 @@ export function Table({ batch, state, open }: { batch: Batch; state: State; open
   )
 }
 
-const place = (r: Row) => (r.role === 'pc' ? 'Positive control' : r.role === 'nc' ? 'Negative control' : r.place === undefined ? '' : `${r.place}%`)
-const gap = (r: Row) => (r.gap === undefined ? '' : `${r.gap.toFixed(0)}°`)
+const gap = (r: Row) => (r.gap === undefined ? '' : `${gapDegrees(r.gap)}°`)
+const pct = (x: number) => `${Math.round(x * 100)}%`
 
 /** One photo's rows. */
 const PhotoRows = memo(function PhotoRows({ rows, batch, open, filed }: { rows: Row[]; batch: Batch; open: (id: string) => void; filed: ReadonlySet<string> }) {
@@ -287,7 +290,6 @@ const PhotoRows = memo(function PhotoRows({ rows, batch, open, filed }: { rows: 
           <td>
             <img src={item.crops?.[r.i]} alt="" loading="lazy" />
           </td>
-          <td className="num place">{place(r)}</td>
           <td className={`call ${r.call}`}>{CALL_WORD[r.call]}</td>
           <td className="why">{r.why}</td>
           <td>
@@ -311,12 +313,16 @@ const PhotoRows = memo(function PhotoRows({ rows, batch, open, filed }: { rows: 
 })
 
 /** What became of each kind of line, in the order the report gives them: the ones that need a look first. */
-const FATES: Fate[] = ['conflict', 'no-photo', 'no-tube', 'unreadable', 'by-name', 'not-read', 'replaced', 'control', 'compared']
+const FATES: Fate[] = ['conflict', 'no-photo', 'no-tube', 'unreadable', 'not-read', 'replaced', 'control', 'compared', 'by-name']
+/** The kinds of line that are as they should be, and say nothing more one by one: a count. */
+const COUNT_ONLY: Fate[] = ['compared', 'by-name', 'control']
+/** The kinds of line that weren't used and need a look: in the alert colour. */
+const WARN: Fate[] = ['conflict', 'no-photo', 'no-tube', 'unreadable']
 
 /**
  * The import report: every line of every results file loaded, counted by what became of it, the first few of
- * each kind shown with their line numbers, and all of them in the download. Printed, it shows every line but
- * those compared, as the page has no download. Nothing is left out unsaid.
+ * each kind but the usual ones (COUNT_ONLY) shown with their line numbers, and all of them in the download.
+ * Printed, it shows every line of those kinds, as the page has no download. Nothing is left out unsaid.
  */
 function Report({ lines, files }: { lines: Line[]; files: string[] }) {
   const of = (f: Fate) => lines.filter((l) => l.fate === f)
@@ -330,13 +336,12 @@ function Report({ lines, files }: { lines: Line[]; files: string[] }) {
         {FATES.map((f) => {
           const some = of(f)
           if (!some.length) return null
-          const warn = f !== 'compared' && f !== 'control' && f !== 'replaced' && f !== 'not-read'
           return (
-            <li key={f} className={warn ? 'warn' : undefined}>
+            <li key={f} className={WARN.includes(f) ? 'warn' : undefined}>
               <strong>
                 {FATE_WORD[f]}: {n(some.length)}
               </strong>
-              {f !== 'compared' && (
+              {!COUNT_ONLY.includes(f) && (
                 <ul>
                   {some.map((l) => (
                     <li key={`${l.from}|${l.line}`}>

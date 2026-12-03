@@ -230,6 +230,8 @@ kbd {
 .queue li button {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   min-height: 32px;
   padding: 2px 8px;
@@ -245,9 +247,9 @@ kbd {
   color: var(--on-ultra);
 }
 .queue .name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* Whole, wrapped where it must be: photos named alike differ at the end of their names. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .queue .state {
   flex: none;
@@ -458,9 +460,6 @@ table.readings.all {
 .col-picture {
   width: 4.5rem;
 }
-.col-place {
-  width: 8rem;
-}
 .col-call {
   width: 6rem;
 }
@@ -591,5 +590,39 @@ table.readings.all {
   }
   .readings img {
     height: 32px;
+    max-width: 100%;
+  }
+  /* Shares of the paper's width, whatever its size and way round: the reasons get what the rest leave. */
+  .readings th,
+  .readings td {
+    padding: 3px 4px;
+  }
+  .readings thead th {
+    font-size: inherit;
+    overflow-wrap: anywhere;
+  }
+  .col-photo {
+    width: 13%;
+  }
+  .col-run {
+    width: 14%;
+  }
+  .col-gap {
+    width: 8%;
+  }
+  .col-tube {
+    width: 5.5%;
+  }
+  .col-picture {
+    width: 7.5%;
+  }
+  .col-call {
+    width: 8%;
+  }
+  .col-own {
+    width: 9%;
+  }
+  .col-verdict {
+    width: 11%;
   }
 }
