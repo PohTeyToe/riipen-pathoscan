@@ -20,8 +20,8 @@ npm run dev         # http://localhost:5102/app.html (field app), /bulk.html (bu
 npx supabase start  # sync only: the local Supabase in Docker; codes land in Mailpit at http://127.0.0.1:54324
 npm run dev:sync    # the field app with sync on, against that local Supabase
 npm run typecheck   # tsc, no output when clean
-npm test            # 346 unit tests in 19 files (vitest); the 5 in server.test.ts run against the local Supabase, skipped when it isn't running
-npm run e2e         # 77 end-to-end tests (Playwright) in each of Chromium and WebKit: builds, serves on ports 5112 and 5113, drives the field app and the bulk reader, and checks the demo page loads;
+npm test            # 378 unit tests in 20 files (vitest); the 5 in server.test.ts run against the local Supabase, skipped when it isn't running
+npm run e2e         # 104 end-to-end tests (Playwright) in each of Chromium and WebKit: builds, serves on ports 5112 and 5113, drives the field app and the bulk reader, and checks the demo page loads;
                     # sync's 32 in each, on a sync build on port 5114 against the local Supabase (skipped, saying why, when it isn't running);
                     # and 4 in each on port 5115, one address switched between main's last build before sync and this one, off and on (e2e/swap.ts),
                     # with the check that the normal build holds main's files and none of a list of sync's words
