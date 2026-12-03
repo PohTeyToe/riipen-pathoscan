@@ -4,8 +4,8 @@
 // another app in front for long). The screen wake lock keeps the phone from locking itself while a timer runs.
 //
 // Browsers play sound only after a tap. The tap on Start timer lets this page play from then on. A reload loses
-// that, and so can a return from the background on an iPhone: until the next tap, `ready` says no, the step says
-// to tap, and the next tap anywhere lets it play again.
+// that, and so can a return from the background on an iPhone: until the next tap, useAlarm says there is no
+// sound, the step says to tap, and the next tap anywhere lets it play again.
 
 import { useEffect, useSyncExternalStore } from 'react'
 import { ios } from './install'
