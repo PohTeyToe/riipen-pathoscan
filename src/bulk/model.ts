@@ -7,7 +7,7 @@ import { QC, type Call, type RunRead } from '../lib/readers'
 import type { Role } from '../lib/synth'
 import { cell } from '../app/csv'
 import { LABELS } from '../app/reader'
-import { heldReason, outcomeLabel } from '../app/run'
+import { outcomeLabel } from '../app/run'
 
 /**
  * Where a photo is in the batch. waiting: added, not yet opened (the one being opened is the batch's `busy`);
@@ -71,10 +71,11 @@ export interface Row {
   i: number
   label: string
   role: Role
-  /** Where the colour sits between the negative control (0%) and the positive control (100%). */
-  place?: number
   call: Call
-  /** Why the reader held this tube, unless the run's own reason already says it. */
+  /**
+   * The reader's own words for this tube, unless the run's reason already says them: for a sample, how like a
+   * control it is, the number the cut-offs apply to (a held tube's is the field app's held reason).
+   */
   why?: string
   /** How far apart the controls' colours are, in degrees of hue. */
   gap?: number
@@ -100,6 +101,12 @@ export const VERDICT_WORD: Record<Verdict, string> = {
 /** The fewest degrees of hue the controls must be apart for the reader to read a run. */
 export const MIN_GAP = QC.minControlGap
 
+/**
+ * The gap between the controls to `digits` decimals, rounded down: a run refused for a gap under MIN_GAP never
+ * shows MIN_GAP or more, and a valid one never shows less.
+ */
+export const gapDegrees = (gap: number, digits = 0) => Math.floor(gap * 10 ** digits) / 10 ** digits
+
 /** A tube's label as the CSV writes it: the app's own CSV says POS and NEG, so a spreadsheet never reads + as a sum. */
 export const csvTube = (label: string) => (label === '+' ? 'POS' : label === '−' ? 'NEG' : label)
 
@@ -122,9 +129,8 @@ export function rowsOf(item: Item, own: Partial<Record<string, Own | 'conflict'>
       i,
       label,
       role,
-      place: role === 'sample' && t.s !== undefined ? Math.round(t.s * 100) : undefined,
       call: t.call,
-      why: role === 'sample' ? heldReason(read, i) : undefined,
+      why: t.reason && !read.flags.includes(t.reason) ? t.reason : undefined,
       gap,
       run,
       runWhy: read.flags,
@@ -148,6 +154,8 @@ export interface Summary {
   invalid: number
   notRead: number
   samples: number
+  /** Samples the reader held in valid runs: for a person to read. (Every sample of a run that isn't valid is held too.) */
+  held: number
   /** Samples with a recorded result, and how each compares. */
   compared: number
   verdicts: Record<Verdict, number>
@@ -164,6 +172,7 @@ export function summarise(items: Item[], rows: Row[]): Summary {
     invalid: runs.filter((r) => r === 'Invalid run').length,
     notRead: runs.filter((r) => r === 'Photo not read').length,
     samples: rows.filter((r) => r.role === 'sample').length,
+    held: rows.filter((r) => r.role === 'sample' && r.call === 'held' && r.run === 'Valid run').length,
     compared: rows.filter((r) => r.verdict).length,
     verdicts,
   }
@@ -311,10 +320,11 @@ export type Match = { item: Item; by: 'path' | 'name' } | { miss: string }
 /**
  * Which photo a file name in a results file means, case aside (as Windows and macOS see file names). A name
  * with a photo's extension must have that extension; one without matches a photo's name less its extension.
- * A path (a name with folders) means the one photo whose path agrees with it on every folder both give, at
- * least one of them. A bare name means the one photo with that name: if the photo has folders the name didn't
- * give, or the name gave no extension, it is matched "by file name only", and the import report says so.
- * Anything else matches no photo. Made once for a set of photos, as it is asked of every line.
+ * A path (a name with folders) means the one photo with that name whose path agrees with it on every folder
+ * both give, at least one of them; a bare name, the one photo with that name. A line that gave no extension, or
+ * a bare name for a photo in a folder, is matched "by name" (without its folder or extension), and the import
+ * report says so. Two photos that fit, or none, and the line matches no photo. Made once for a set of photos,
+ * as it is asked of every line.
  */
 export function fileMatcher(items: Item[]): (file: string) => Match {
   const parts = (p: string) =>
@@ -333,19 +343,19 @@ export function fileMatcher(items: Item[]): (file: string) => Match {
   return (file) => {
     const f = parts(file)
     const name = f[f.length - 1] ?? ''
-    const hits = (PHOTO_EXT.test(name) ? names : stems).get(name) ?? []
-    if (f.length > 1) {
-      const on = hits.filter(({ p }) => {
-        const k = Math.min(p.length, f.length)
-        return k >= 2 && p.slice(-k).every((x, i) => x === f[f.length - k + i])
-      })
-      if (on.length === 1) return { item: on[0].item, by: 'path' }
-      if (on.length > 1) return { miss: `${on.length} photos here have this path. Give more of it.` }
-      const also = hits.map((h) => h.item.path)
-      return { miss: also.length ? `No photo here has this path. ${also.slice(0, 3).join(', ')}${also.length > 3 ? ', …' : ''} ${also.length === 1 ? 'has' : 'have'} its name.` : 'No photo here has this name.' }
-    }
-    if (hits.length === 1) return { item: hits[0].item, by: hits[0].p.length === 1 && PHOTO_EXT.test(name) ? 'path' : 'name' }
-    return { miss: hits.length ? `${hits.length} photos here have this name. Give its folder too.` : 'No photo here has this name.' }
+    const ext = PHOTO_EXT.test(name)
+    const hits = (ext ? names : stems).get(name) ?? []
+    const list = (ps: { item: Item }[]) => `${ps.slice(0, 3).map((h) => h.item.path).join(', ')}${ps.length > 3 ? ', …' : ''}`
+    // The name is matched; a path's folders must then agree with the photo's on every folder both give.
+    const dirs = f.slice(0, -1)
+    const on = hits.filter(({ p }) => {
+      const k = Math.min(p.length - 1, dirs.length)
+      return p.slice(-1 - k, -1).every((x, i) => x === dirs[dirs.length - k + i]) && (k >= 1 || !dirs.length)
+    })
+    if (on.length === 1) return { item: on[0].item, by: ext && (dirs.length || on[0].p.length === 1) ? 'path' : 'name' }
+    if (on.length > 1) return { miss: `${on.length} photos here could be this one: ${list(on)}. Give ${!ext ? 'its folder or extension' : dirs.length ? 'more of its folders' : 'its folder'} too.` }
+    if (dirs.length && hits.length) return { miss: `No photo here has this path. ${list(hits)} ${hits.length === 1 ? 'has' : 'have'} its name.` }
+    return { miss: 'No photo here has this name.' }
   }
 }
 
@@ -358,7 +368,7 @@ export type Fate = 'compared' | 'by-name' | 'control' | 'not-read' | 'no-tube' |
 
 export const FATE_WORD: Record<Fate, string> = {
   compared: 'Compared',
-  'by-name': 'Compared, matched by file name only',
+  'by-name': 'Compared, matched without its folder or extension',
   control: 'A control, not compared',
   'not-read': 'Photo not read',
   'no-tube': 'No such tube in that run',
@@ -440,7 +450,7 @@ export function judge(items: Item[], imports: Import[], typed: Typed): Judged {
                 : ['compared', '']
     for (const h of hits) {
       h.line.fate = fate === 'compared' && h.byName ? 'by-name' : fate
-      h.line.why = fate === 'compared' && h.byName ? `Matched to ${item.path} by its file name only.` : why
+      h.line.why = fate === 'compared' && h.byName ? `Matched to ${item.path}.` : why
     }
     if (fate === 'compared') put(item.id, tube, hits[0].result)
     if (fate === 'conflict') put(item.id, tube, 'conflict')
@@ -464,9 +474,8 @@ export function reportCsv(lines: Line[]): string {
 const HEADER = [
   'File',
   'Tube',
-  'Place between controls (%)',
   'Reader call',
-  'Why held',
+  'Why',
   'Gap between controls (degrees)',
   'Run',
   'Run notes',
@@ -487,10 +496,9 @@ export function tableCsv(rows: Row[]): string {
     [
       r.item.path,
       csvTube(r.label),
-      r.place,
       CALL_WORD[r.call],
       r.why,
-      r.gap === undefined ? undefined : Math.round(r.gap * 10) / 10,
+      r.gap === undefined ? undefined : gapDegrees(r.gap, 1),
       r.run,
       r.runWhy.join('; '),
       r.own && OWN_WORD[r.own],

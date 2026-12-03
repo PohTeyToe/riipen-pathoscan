@@ -15,12 +15,13 @@ export const missNote = (miss: Miss, stage: 'rings' | 'label', zoomed: boolean) 
   }[miss]
 }
 
+/** What to do in the rings step: what a click does, and what to press once the rings are right. */
 export const ringsNote = (n: number) =>
   n > LABELS.length
-    ? `Too many rings: a run has at most ${LABELS.length} tubes. Click the extra ones to remove them.`
+    ? `Too many rings: a run has at most ${LABELS.length} tubes. Click each ring that isn't on a tube to remove it.`
     : n < MIN_TUBES
-      ? 'Too few rings: a run needs both controls and at least one sample. Click each tube that has no ring.'
-      : 'Click a tube that has no ring to add one. Click a ring that is not on a tube to remove it.'
+      ? 'Too few rings: a run needs both controls and at least one sample. Click each tube that has no ring to add one.'
+      : 'When every tube has one ring, press Rings are right (Enter), then click + and −.'
 
 interface Props {
   batch: Batch
@@ -32,6 +33,8 @@ interface Props {
   /** Go to the next photo to label, or the one before. */
   next: () => void
   prev: () => void
+  /** Picks from the list so far: one more is a pick, of this photo or another. */
+  picks: number
 }
 
 /**
@@ -41,7 +44,7 @@ interface Props {
  * (as it was, or turned round) has + and − on those two tubes, its sample numbers are filled in (fillFrom), and
  * the photo is read as any labelled in full. Else the samples are clicked by hand.
  */
-export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Props) {
+export function Label({ batch, item, where, zoomed, setZoomed, next, prev, picks }: Props) {
   // The photo, decoded before it is shown: nothing here can be done to a photo not yet on the screen.
   const [url, setUrl] = useState<string>()
   useEffect(() => {
@@ -80,14 +83,18 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
   const [byHand, setByHand] = useState(false)
   /** A click that changed nothing while samples are filled in. */
   const [locked, setLocked] = useState(false)
+  // The keys go to the step's heading whenever the photo or its step changes, or the photo is picked from the
+  // list: from there Enter means the step's main button. Nothing else moves them.
   const heading = useRef<HTMLHeadingElement>(null)
-  useEffect(() => heading.current?.focus({ preventScroll: true }), [stage, item.id])
+  useEffect(() => heading.current?.focus({ preventScroll: true }), [stage, item.id, picks])
 
   const n = tubes.length
   const readable = n >= MIN_TUBES && n <= LABELS.length
   const samples = n - 2
   const filled = stage === 'label' && fill && 'by' in fill ? fill : undefined
 
+  /** What Undo would do in the rings step: put back a ring taken off, or take off one added. */
+  const undoes = !undo.length ? undefined : undo[undo.length - 1].length > n ? 'Put the ring back' : 'Take off the ring added'
   const change = (to: Region[]) => {
     setUndo([...undo, tubes])
     setTubes(to)
@@ -212,9 +219,11 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
     ? statusLine(item)
     : stage === 'label'
       ? `${order.length} of ${n} labelled`
-      : n === LABELS.length
-        ? `${n} tubes`
-        : `${n} of ${LABELS.length} tubes`
+      : n > LABELS.length
+        ? `${n} rings: ${n - LABELS.length} too many`
+        : n === LABELS.length
+          ? `${n} tubes`
+          : `${n} of ${LABELS.length} tubes`
 
   return (
     <section className="label" aria-label="Photo">
@@ -241,7 +250,16 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
         <h2 ref={heading} tabIndex={-1}>
           {heading2}
         </h2>
-        {editing && stage === 'rings' && <p className="note">{ringsNote(n)}</p>}
+        {editing && stage === 'rings' && (
+          <p className="note">
+            <strong>A click on a ring takes it off; a click on a tube with no ring adds one.</strong> {ringsNote(n)}
+          </p>
+        )}
+        {editing && stage === 'rings' && undoes === 'Put the ring back' && (
+          <p className="note" role="status">
+            A ring was taken off. Undo (Backspace) puts it back.
+          </p>
+        )}
         {editing && stage === 'label' && !filled && (
           <p className="note">
             Click the tubes in the order on the paper: +, −, then {samples === 1 ? '1' : `1 to ${samples}`}. Click a labelled tube to take its label off, and every label after it.
@@ -271,7 +289,7 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
                 Rings are right: label the tubes <kbd>Enter</kbd>
               </button>
               <button type="button" disabled={!undo.length} onClick={back} {...still}>
-                Undo <kbd>Backspace</kbd>
+                Undo{undoes && `: ${undoes.toLowerCase()}`} <kbd>Backspace</kbd>
               </button>
             </>
           )}

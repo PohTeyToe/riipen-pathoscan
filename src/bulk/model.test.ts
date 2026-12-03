@@ -7,6 +7,7 @@ import {
   commonFolder,
   differences,
   fileMatcher,
+  gapDegrees,
   judge,
   fillFrom,
   ownResult,
@@ -146,11 +147,24 @@ describe('which photo a file name in a results file means', () => {
     expect(hit('run 3/IMG_3.png')).toBe('No photo here has this path. IMG_3.png has its name.')
   })
 
-  it('matches a bare name only to the one photo that has it, "by file name only" when the photo has folders or no extension was given', () => {
+  it('matches a bare name only to the one photo that has it, "by name" when the photo has folders or no extension was given', () => {
     expect(hit('IMG_2.jpg')).toEqual(['run 2/IMG_2.jpg', 'name'])
     expect(hit('img_3')).toEqual(['IMG_3.png', 'name'])
-    expect(hit('IMG_1.jpg')).toBe('2 photos here have this name. Give its folder too.')
-    expect(hit('IMG_1')).toBe('2 photos here have this name. Give its folder too.')
+    expect(hit('IMG_1.jpg')).toBe('2 photos here could be this one: run 1/IMG_1.JPG, run 2/IMG_1.jpg. Give its folder too.')
+    expect(hit('IMG_1')).toBe('2 photos here could be this one: run 1/IMG_1.JPG, run 2/IMG_1.jpg. Give its folder or extension too.')
+  })
+
+  it('treats a path with no extension as a bare name with none: matched "by name" to the one photo it fits, as Windows hides extensions', () => {
+    expect(hit('run 2/img_2')).toEqual(['run 2/IMG_2.jpg', 'name'])
+    expect(hit('run 1\\IMG_1')).toEqual(['run 1/IMG_1.JPG', 'name'])
+    expect(hit('run1/a')).toEqual(['trial/run1/a.png', 'name'])
+    expect(hit('C:\\lab\\trial\\run1\\a')).toEqual(['trial/run1/a.png', 'name'])
+    // Still one folder at least, every folder both give, and never two photos.
+    expect(hit('run2/a')).toBe('No photo here has this path. trial/run1/a.png has its name.')
+    expect(hit('run 3/IMG_3')).toBe('No photo here has this path. IMG_3.png has its name.')
+    const two = fileMatcher([item('day 1/IMG_5.jpg'), item('day 1/IMG_5.png')])
+    expect(two('day 1/IMG_5')).toEqual({ miss: '2 photos here could be this one: day 1/IMG_5.jpg, day 1/IMG_5.png. Give its folder or extension too.' })
+    expect(two('day 1/IMG_5.png')).toMatchObject({ by: 'path' })
   })
 })
 
@@ -186,7 +200,7 @@ describe('the import report', () => {
     const { by, lines } = judge(items, imports, { 'run1/a.png|1|1|5': 'pos' })
     expect(lines.map((l) => [l.from, l.line, l.fate, l.why])).toEqual([
       ['ours.csv', 2, 'compared', ''],
-      ['ours.csv', 3, 'by-name', 'Matched to run1/a.png by its file name only.'],
+      ['ours.csv', 3, 'by-name', 'Matched to run1/a.png.'],
       ['ours.csv', 4, 'conflict', '2 lines give this tube different results (lines 4, 5). None is used.'],
       ['ours.csv', 5, 'conflict', '2 lines give this tube different results (lines 4, 5). None is used.'],
       ['ours.csv', 6, 'no-tube', "That photo's run has 1 sample."],
@@ -218,7 +232,7 @@ describe('the import report', () => {
 })
 
 describe('the table rows of a read photo', () => {
-  it('give each tube its label, its place between the controls, the call and why it was held, and the gap between the controls', () => {
+  it('give each tube its label, the call, the reader\'s own words for it, and the gap between the controls', () => {
     const { roles, rings, read } = readPhoto(0)
     const it = item('a.jpg', { roles, rings, read })
     const rows = rowsOf(it)
@@ -228,14 +242,32 @@ describe('the table rows of a read photo', () => {
     expect(rows[0].gap!).toBeGreaterThanOrEqual(20)
     rows.forEach((r, i) => {
       expect(r.call).toBe(read.tubes[i].call)
-      if (r.role === 'sample') expect(r.place).toBe(Math.round(read.tubes[i].s! * 100))
-      else expect(r.place).toBeUndefined()
+      expect(r.why).toBe(read.tubes[i].reason)
     })
-    // Seed 0 has one held tube: its reason is there, and only there.
-    const held = rows.filter((r) => r.call === 'held')
-    expect(held.length).toBeGreaterThan(0)
-    expect(held.every((r) => r.why)).toBe(true)
-    expect(rows.filter((r) => r.call !== 'held').every((r) => !r.why)).toBe(true)
+    expect(rows[0].why).toBe('Positive control. Sets the yellow end of the scale.')
+  })
+
+  it('show one number per sample, the one the call came from, never on the wrong side of a cut-off from the call', () => {
+    for (let seed = 0; seed < 30; seed++) {
+      const { roles, rings, read } = readPhoto(seed)
+      for (const r of rowsOf(item('a.jpg', { roles, rings, read })).filter((r) => r.role === 'sample')) {
+        // No second number beside it: the raw colour position is gone.
+        expect(Object.keys(r), `seed ${seed}`).not.toContain('place')
+        const why = r.why ?? ''
+        const k = Number(/(\d+)%/.exec(why)?.[1])
+        if (r.call === 'pos') expect(why, `seed ${seed}`).toMatch(/^\d+% like the positive control\.$/)
+        if (r.call === 'neg') expect(why, `seed ${seed}`).toMatch(/^\d+% like the negative control\.$/)
+        if (r.call !== 'held') expect(k, `seed ${seed}: ${why}`).toBeGreaterThanOrEqual(80)
+        if (why.startsWith('Between the controls')) expect(Math.abs(k - 50), `seed ${seed}: ${why}`).toBeLessThanOrEqual(30)
+      }
+    }
+  })
+
+  it('round the gap between the controls down, so a run refused for a gap under 20° never shows 20', () => {
+    expect([gapDegrees(19.96), gapDegrees(19.96, 1), gapDegrees(20), gapDegrees(37.04, 1)]).toEqual([19, 19.9, 20, 37])
+    const { roles, rings, read } = readPhoto(0)
+    const rows = rowsOf(item('a.jpg', { roles, rings, read })).map((r) => ({ ...r, gap: 19.96 }))
+    expect(tableCsv(rows).split('\r\n')[1].split(',')).toContain('19.9')
   })
 
   it('say "Invalid run" with the reader\'s reason when the controls are the wrong way round, and compare no tube of it', () => {
@@ -279,6 +311,11 @@ describe('the table rows of a read photo', () => {
 
     const sum = summarise([item('a.jpg', { roles, rings, read })], rows)
     expect(sum).toMatchObject({ photos: 1, valid: 1, invalid: 0, notRead: 0, samples: 8, compared: 4 })
+    // Held counts every held sample, with a result of the lab's or not.
+    const bare = summarise([item('a.jpg', { roles, rings, read })], rowsOf(item('a.jpg', { roles, rings, read })))
+    expect(bare.verdicts.held).toBe(0)
+    expect(bare.held).toBe(calls.filter((c, i) => i >= 2 && c === 'held').length)
+    expect(bare.held).toBeGreaterThan(0)
     expect(sum.verdicts).toEqual({ missed: 1, differ: 1, agree: 1, held: 1, 'not-read': 0 })
     // Their positives called Negative come first, then the other differences.
     expect(differences([...rows].reverse()).map((r) => r.verdict)).toEqual(['missed', 'differ'])
@@ -290,7 +327,7 @@ describe('the table as a CSV', () => {
     const { roles, rings, read } = readPhoto(0)
     const rows = rowsOf(item('=cmd.jpg', { roles, rings, read, labelledBy: 'layout' }), { '1': 'pos' })
     const csv = tableCsv(rows.map((r) => ({ ...r, item: { ...r.item, readBy: { reader: '2', build: 'abc1234', browser: 'Firefox 140.0' } } })))
-    expect(csv.startsWith('\uFEFFFile,Tube,Place between controls (%),Reader call,Why held,Gap between controls (degrees),Run,Run notes,Your result,Comparison,Labels given,Reader version,Build,Browser\r\n')).toBe(true)
+    expect(csv.startsWith('\uFEFFFile,Tube,Reader call,Why,Gap between controls (degrees),Run,Run notes,Your result,Comparison,Labels given,Reader version,Build,Browser\r\n')).toBe(true)
     const lines = csv.slice(1).trimEnd().split('\r\n')
     expect(lines).toHaveLength(11)
     expect(lines[1].split(',').slice(0, 2)).toEqual(["'=cmd.jpg", 'POS'])
