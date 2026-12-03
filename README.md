@@ -16,10 +16,10 @@ Node 22 (22.12 or later) or Node 24. Vitest 5 needs one of those. Keep `.npmrc`,
 ```bash
 npm install
 npx playwright install chromium webkit   # once: the end-to-end tests drive both, the photo scripts Chromium (check-app-path either)
-npm run dev         # http://localhost:5102/app.html (field app) and / (demo page)
+npm run dev         # http://localhost:5102/app.html (field app), /bulk.html (bulk reader) and / (demo page)
 npm run typecheck   # tsc, no output when clean
-npm test            # 220 unit tests in 14 files (vitest)
-npm run e2e         # 61 end-to-end tests (Playwright) in Chromium and in WebKit: builds, serves on ports 5112 and 5113, drives the field app and checks the demo page loads
+npm test            # 247 unit tests in 16 files (vitest)
+npm run e2e         # 63 end-to-end tests (Playwright) in Chromium and in WebKit: builds, serves on ports 5112 and 5113, drives the field app and the bulk reader, and checks the demo page loads
 npm run build       # type-check, then the static site in dist/
 npm run preview     # serves dist/ on port 5102
 ```
@@ -40,6 +40,17 @@ The app is one page, `app.html`, with hash routes: `#/` (Runs), `#/new` (New run
 8. Export (`csv.ts`) makes the CSV described below. A phone that can share files gets the share sheet, anything else a download.
 
 To add a test, add a file in `src/app/assays/` and list it in `assays/index.ts`. A test's spray rule, if PathoScan has given one, sits in that file. Never change or reuse a test's or a step's `id`: saved runs refer to them.
+
+## The bulk reader (`bulk.html`)
+
+A page for a laptop that reads a folder of tube photos with the field app's reader, so a lab can check the reader against its own records. Nothing links to it from the field app, and the service worker doesn't cover it. The photos stay in the browser: the page has no server and sends nothing.
+
+1. Drop photos or a folder on the page, or pick them. Files that aren't photos are left out, and folders are opened all the way down. Each photo keeps its path inside what was added, and the queue is in name order.
+2. One photo at a time, the page keeps each photo as the field app keeps a camera's (`camera.ts`: no more than 1,400 pixels on its long side, one JPEG) and finds its tubes on that kept file (`findRings`). A person checks the rings and clicks the tubes in the order on the paper, +, −, then the samples, with the field app's own click rules (`fixTap`, `labelTap` in `reader.ts`). Runs of both controls and 1 to 8 samples are read, as in the app. Continue reads the photo with `readTubes`, the app's own call. So a reading here is the one a grower would get from the same photo. Browsers decode a JPEG a little differently: on 300 synthetic photos, 3 of 2,360 samples were called in Chromium and held in Firefox, or the other way.
+3. The labelling shortcut: where the rings sit as they did on the photo labelled last (the same count, and each tube clearly nearest one place of the last layout, tubes placed by the tip of their liquid), that photo's labels are put on this one, drawn on the photo, with + and − shown large beside it. They are only an offer. A person reads them and presses Enter to accept, or C to clear them and click the tubes. Enter does nothing for the first 0.7 seconds, and Enter held down does nothing, so labels nobody saw are never accepted. The check goes by place alone: a rack turned round still matches, with + on whatever tube is now where + was. The reader's control check stands behind it: controls the wrong way round fail the run, never get read. The table and the CSV say which photos were labelled this way. Keys: Enter, Backspace (undo), Esc (back to the rings), C, Z (zoom), S or → (skip), ←.
+4. Photos open in the background while a person labels, one at a time, read in strips with pauses as the field app reads one, with a count and Stop. Measured on December 2, 2026, through Playwright on a 6-core Linux machine, with 300 synthetic photos (220 of 4,500 by 1,890 pixels, 80 of 1,500 by 2,520): in Chromium the first photo was ready in about a second and all 300 opened in 2.5 minutes, with no task holding the page up longer than 130 ms, and in Firefox all opened in 2.1 minutes. The layout was offered and right on 297 of the 300 photos; the other 3 were each the first of a new layout. The Readings view drew its first rows in 0.3 seconds and all 2,960 in 2 seconds (5 in Firefox), a step at a time. A results file of 2,960 lines took 1 second to load and compare (2.7 in Firefox). Nothing times this in the tests.
+5. Readings: one row per tube, photo by photo, with a small picture of each tube: its place between the controls (0% the negative control, 100% the positive), the call, why it was held, the gap between the controls in degrees of hue (the reader needs 20), and Valid run, Invalid run or Photo not read with the reader's reason. A lab's results can be picked per tube or loaded from a CSV of file name, tube (+, −, POS, NEG or 1 to 8) and result (Positive or Negative). A file name matches a photo by its path, its name, or its name less its extension. Then a summary: their positives called Negative, their negatives called Positive, agreements, held tubes and tubes in runs that weren't valid, with the differences listed first, their positives called Negative at the top. Controls are never compared. Download the table makes a CSV of every row, and Print, or save as PDF prints it.
+6. Storage: IndexedDB, in three databases of the page's own (`pathoscan-bulk`, `-photos`, `-results`), apart from the field app's. Browsers don't sync IndexedDB. Photos, labels, readings and results survive a reload. A photo the page hadn't opened when it closed waits for the same photos or folder to be added again, and only those are opened. Start over removes everything. The code is `src/bulk/`: `model.ts` (rows, comparison, CSV, layout check), `batch.ts` (the queue and storage), `work.ts` (opening and reading in the browser), `Bulk.tsx`, `Label.tsx` and `Table.tsx` (the page).
 
 ## How the reader makes a call
 
@@ -63,7 +74,7 @@ The CSV (`src/app/csv.ts`) has one row per tube. Each row repeats the field name
 
 ## Offline, deploys and updates
 
-- Offline. The service worker covers `/app.html` only (`vite.config.ts`, registered in `src/app/main.tsx`), so the demo page stays a plain web page. On the first visit with signal it stores what `app.html` loads, 23 files as of December 1, 2026: the page, code, styles, fonts, icons and the guide's drawings. After that the app opens, guides, reads and exports with no signal.
+- Offline. The service worker covers `/app.html` only (`vite.config.ts`, registered in `src/app/main.tsx`), so the demo page stays a plain web page. On the first visit with signal it stores what `app.html` loads, 24 files as of December 2, 2026: the page, code, styles, fonts, icons and the guide's drawings. After that the app opens, guides, reads and exports with no signal.
 - Deploys. The site is static (Vite, React, TypeScript). It is the Vercel project `riipen-pathoscan`, and a push to `main` on GitHub deploys it with `npm run build` into `dist/` (`vercel.json`). `vercel.json` also sends `X-Robots-Tag: noindex, nofollow` and caches hashed assets for a year.
 - The build number is the commit's first seven characters (`VERCEL_GIT_COMMIT_SHA` on Vercel, else `git rev-parse`, in `vite.config.ts`). Runs shows it, each read run stores it, and the CSV's Build column carries it.
 - How a new build reaches a phone (`src/app/update.ts`). The phone looks for a new version when the app opens or comes back into view. A new one downloads in the background and waits under "New version ready. Reload" until the grower taps Reload. Nothing switches on its own, because an open screen may still need files only the old version stored.
@@ -143,6 +154,7 @@ The price is in over-exposed photos. In even light, runs at their own exposure o
 
 ```
 app.html                 the field app's page
+bulk.html                the bulk reader's page (src/bulk/), for a laptop
 src/app/                 the field app
   App.tsx, main.tsx        routes, and the service worker's registration
   Runs, NewRun, Guide, Photo, Shot, Result (.tsx)   the screens
@@ -154,7 +166,8 @@ src/app/                 the field app
   update.ts, install.ts    new versions and Reload, and the install offer
   timer.ts, ui.tsx, visible.ts   guide timers, shared bits, refresh on coming back into view
   assays/                  one file per test: Sclerotinia on canola (guide, drawings, spray rule) and Another PathoBox test
-src/lib/                 the reader, shared by the app, the demo page and the scripts
+src/bulk/                the bulk reader: model.ts (rows, comparison, CSV, layout check), batch.ts (queue, storage), work.ts, the page
+src/lib/                 the reader, shared by the app, the bulk reader, the demo page and the scripts
   find.ts                  finds the liquid and measures each tube against the paper
   readers.ts               the calls: control checks, score, cutoffs, hold reasons, and the fixed cut
   color.ts                 colour maths
@@ -168,7 +181,8 @@ data/real/labels.json    each public well's role and truth, with its source
 data/case-study.json     the demo page's case-study chart
 scripts/                 eval, eval-real, lamp-sweep, check-app-path, grower (shared taps), read-runs, batch,
                          measure-photo, case-study-check, thumbs, io (Node image files)
-e2e/app.e2e.ts           the end-to-end tests
+e2e/app.e2e.ts           the end-to-end tests of the field app and the demo page
+e2e/bulk.e2e.ts          the end-to-end tests of the bulk reader
 e2e/live-store-8ea660e.js  an old build's store, to test that an old tab can't overwrite newer runs
 index.html, src/*.tsx, src/components/   the demo page
 public/                  the app's manifest and icons, the public photos and their thumbnails
@@ -193,6 +207,7 @@ Unit tests sit next to the code they test (`*.test.ts`), plus `src/page.test.ts`
 
 - No canola call has been scored against anyone's reading. PathoScan's marks on its photos are needed for that.
 - Nothing has run on a real phone: not the camera, the phone's own photo processing, the share sheet or the home-screen install. Safari itself, Firefox and Samsung Internet are untested. The end-to-end tests run in desktop Chromium and WebKit on Windows, set up as phones. Whether Safari on a real iPhone leaves the page the heights these tests use is unchecked.
+- The bulk reader has been tried only on synthetic photos, in Chromium, Firefox and WebKit on Linux. Safari itself, and PathoScan's own photos, are untested.
 - Two guide instructions are provisional: how to pick the eight field samples (step 1) and the 5-minute cooling time (step 9).
 - The curve and cutoffs come from synthetic runs. See [section 9 of the method notes](docs/method-notes.md#9-how-the-model-was-fit-and-what-that-means-for-trust).
 
