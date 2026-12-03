@@ -9,40 +9,31 @@ export function remainingMs(startedAt: number, minutes: number, now: number): nu
   return Math.max(0, minutes * 60_000 - elapsed)
 }
 
-/**
- * A timer that ran out before its run was opened rings if that was less than this before: a reload, or a phone
- * that reopened the page, a moment late. A run opened later never rings for it.
- */
-export const OPENED_LATE_MS = 2 * 60_000
-
-/** A started timer of a run: its step, when it reaches zero, and whether the grower stopped its alarm. */
-export interface Timer {
-  step: Step
-  end: number
-  stopped: boolean
-}
+/** An alarm rings out loud only this long after its timer's zero; after that its panel shows alone. */
+export const LOUD_MS = 30 * 60_000
 
 /**
- * The run's timers at `now`, from the saved run alone: those still counting down (`running`), and those due to
- * ring (`due`), oldest first: at zero, the alarm not stopped, and run out since `since`, when the run was opened
- * less OPENED_LATE_MS. The app rings for the first due one while the run is on screen, and Stop stores it stopped,
- * which leaves the next.
+ * The run's alarms set at `now`, from the saved run alone: each with its step and its timer's zero, `running` until
+ * that zero, then `due`, oldest first, however long ago, until the grower stops it. The app before alarms set none.
  */
-export function timers(run: Run, assay: Assay, now: number, since: number) {
-  const started = assay.steps.flatMap((step): Timer[] => {
+export function alarms(run: Run, assay: Assay, now: number) {
+  const set = assay.steps.flatMap((step): { step: Step; end: number }[] => {
     const at = run.steps[step.id]
-    return step.timerMin === undefined || at?.timerStartedAt === undefined ? [] : [{ step, end: at.timerStartedAt + step.timerMin * 60_000, stopped: !!at.alarmStopped }]
+    return step.timerMin === undefined || at?.timerStartedAt === undefined || at.alarm !== 'set' ? [] : [{ step, end: at.timerStartedAt + step.timerMin * 60_000 }]
   })
-  return {
-    running: started.filter((t) => t.end > now),
-    due: started.filter((t) => t.end <= now && t.end >= since && !t.stopped).sort((a, b) => a.end - b.end),
-  }
+  return { running: set.filter((t) => t.end > now), due: set.filter((t) => t.end <= now).sort((a, b) => a.end - b.end) }
 }
 
 /** "19:05". Rounds up, so a running timer shows 0:00 only once it is done. */
 export function clock(ms: number): string {
   const s = Math.ceil(ms / 1000)
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+/** "30 minutes", "1 hour", "2 days": how long `ms` is, rounded down, in its largest whole unit. */
+export function howLong(ms: number): string {
+  const [n, unit] = ms < 3_600_000 ? [Math.floor(ms / 60_000), 'minute'] : ms < 86_400_000 ? [Math.floor(ms / 3_600_000), 'hour'] : [Math.floor(ms / 86_400_000), 'day']
+  return `${n} ${unit}${n === 1 ? '' : 's'}`
 }
 
 /**
@@ -63,5 +54,3 @@ export function sessionClock(wall = () => Date.now(), mono = () => performance.n
     },
   }
 }
-
-export type SessionClock = ReturnType<typeof sessionClock>

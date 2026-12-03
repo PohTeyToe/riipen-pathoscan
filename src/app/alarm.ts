@@ -1,18 +1,17 @@
-// A guide timer's alarm, from the app itself: a beep that repeats until the grower stops it, and the phone's buzz
-// where the browser has one. No server, so all of it runs in this page, and only while the phone runs it. The screen wake lock keeps the phone from locking itself while a
-// timer runs. Which alarm rings, if any, is Guide's to say, from the saved run; this file only makes it heard.
+// A guide timer's alarm, from the app itself: a beep that repeats and the phone's buzz where the browser has one.
+// No server, so both run in this page, in view or not, only while the phone runs it. The screen wake lock keeps the
+// phone from locking itself while a timer runs. Which alarm rings is Guide's to say; this file makes it heard.
 //
 // Every phone feature here is optional and may be missing or throw: each is tried on its own (`attempt`), so a
 // failure costs only that feature, never the screen, the timer or the way to stop the sound.
 //
 // Browsers play sound only after a tap. The tap on Start timer lets this page play from then on. A reload loses
-// that, and so can a return from the background on an iPhone: until the next tap, useAlarm says there is no
-// sound, the screen says to tap, and the next tap anywhere lets it play again.
+// that, and so can a return from the background on an iPhone, until the next tap on Guide's button for it.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 /** Runs `f`, and shrugs off whatever it throws: a phone feature the browser lacks or refuses. */
-function attempt(f: () => unknown) {
+export function attempt(f: () => unknown) {
   try {
     f()
   } catch {
@@ -34,7 +33,7 @@ function pattern(ctx: AudioContext) {
   return buf
 }
 
-/** Starts the alarm: the beep on `audio` and the buzz. Gives the function that stops it. */
+/** Starts the beep on `audio` and the buzz. Gives the function that stops them. */
 function ring(audio: AudioContext | undefined): () => void {
   const stops: (() => void)[] = []
   attempt(() => {
@@ -60,89 +59,80 @@ function ring(audio: AudioContext | undefined): () => void {
 }
 
 /**
- * The alarm for the run on screen. While a timer is `running` or one is `ringing` (its step's title), it keeps
- * the screen on and the sound ready; `ringing` is heard until it changes. The sound rests while there is neither,
- * and closes with the screen. Says whether it can play now (`sound`: false until a tap after a reload), and
- * whether the screen stays on by itself (`awake`: the wake lock held or on its way, not refused or let go of;
- * before a timer runs, whether the browser has one). `startTap` goes in the tap on Start timer.
+ * Holds a screen wake lock exactly while `want` and the page is in view: one ask at a time, and any lock granted
+ * let go of once not wanted. The phone lets go of it out of view or on low battery, so it is asked for again each
+ * time the page is back. Says whether the screen stays on: false once the lock is refused or let go of, until then.
  */
-export function useAlarm(running: boolean, ringing: string | undefined) {
-  const audio = useRef<AudioContext>(undefined)
-  const [sound, setSound] = useState(false)
-  // The wake lock was refused, or the phone let go of it, since the page was last back in view.
+function useWakeLock(want: boolean) {
   const [lost, setLost] = useState(false)
-  const active = running || ringing !== undefined
-
-  const heard = useCallback(() => setSound(audio.current?.state === 'running'), [])
-  /** Makes the page's sound if it has none, and asks it to play: in a tap this lets it play, outside one it may not. */
-  const wake = useCallback(
-    () =>
-      attempt(() => {
-        if (!audio.current) (audio.current = new AudioContext()).addEventListener('statechange', heard)
-        void audio.current.resume().catch(() => {})
-      }),
-    [heard],
-  )
-  useEffect(
-    () => () => {
-      const made = audio.current
-      audio.current = undefined
-      attempt(() => (made?.removeEventListener('statechange', heard), void made?.close().catch(() => {})))
-    },
-    [heard],
-  )
-
+  const [lock] = useState(() => ({ want, held: undefined as WakeLockSentinel | undefined, asking: false }))
   useEffect(() => {
-    if (!active) return attempt(() => void audio.current?.suspend().catch(() => {}))
-    wake()
-    // The next tap anywhere lets sound play again, if a reload or the background stopped it.
-    const tap = () => audio.current?.state !== 'running' && wake()
-    const events = ['pointerdown', 'pointerup', 'keydown'] as const
-    for (const e of events) document.addEventListener(e, tap, true)
-    // The phone lets go of the wake lock when the page goes out of view, or when it chooses (low battery), so it
-    // is asked for again each time the page is back, and `lock` says whether one is held.
-    let held: WakeLockSentinel | undefined
-    let gone = false
-    const lose = () => ((held = undefined), gone || setLost(true))
-    const keepOn = () => {
-      if (gone || held || document.visibilityState !== 'visible') return
+    const sync = () => {
+      if (!lock.want || document.visibilityState !== 'visible') {
+        const held = lock.held
+        lock.held = undefined
+        return attempt(() => void held?.release().catch(() => {}))
+      }
+      if (lock.held || lock.asking) return
+      lock.asking = true
       setLost(false)
       // In a promise, so a browser with no wake lock, or one that throws, counts as one refused.
       Promise.resolve()
         .then(() => navigator.wakeLock.request('screen'))
-        .then((l) => (gone ? void l.release().catch(() => {}) : ((held = l), l.addEventListener('release', lose))), lose)
+        .then(
+          (held) => {
+            lock.asking = false
+            lock.held = held
+            held.addEventListener('release', () => lock.held === held && ((lock.held = undefined), setLost(true)))
+            sync()
+          },
+          () => ((lock.asking = false), setLost(true)),
+        )
     }
-    const back = () => {
-      if (document.visibilityState !== 'visible') return
-      wake()
-      keepOn()
-    }
-    keepOn()
-    document.addEventListener('visibilitychange', back)
+    lock.want = want
+    sync()
+    document.addEventListener('visibilitychange', sync)
     return () => {
-      gone = true
-      for (const e of events) document.removeEventListener(e, tap, true)
-      document.removeEventListener('visibilitychange', back)
-      attempt(() => void held?.release().catch(() => {}))
-      setLost(false)
+      document.removeEventListener('visibilitychange', sync)
+      lock.want = false
+      sync()
     }
-  }, [active, wake])
+  }, [lock, want])
+  return !lost
+}
 
-  useEffect(() => {
-    if (ringing !== undefined) return ring(audio.current)
-  }, [ringing])
+/**
+ * The alarm for the run on screen. While a timer is `running` or an alarm is `loud`, the screen stays on and the
+ * sound ready, and `loud` is heard; the sound rests while there is neither, and closes with the screen. Says whether
+ * it can play now (`sound`) and whether the screen stays on (`awake`). `unlock` goes in a tap.
+ */
+export function useAlarm(running: boolean, loud: boolean) {
+  const audio = useRef<AudioContext>(undefined)
+  const [sound, setSound] = useState(false)
+  const active = running || loud
+  const awake = useWakeLock(active)
 
-  /** In the tap on Start timer, while the browser counts it as a tap: lets the alarm play. */
-  const startTap = () => {
-    wake()
-    // A sound started in the tap, silent and a sample long: older iPhones play later sounds only after one.
+  // Makes the page's sound if need be and asks it to play, with a silent sound a sample long, as older iPhones
+  // play later sounds only after one. In a tap this lets it play; outside one it may not.
+  const unlock = useCallback(() => {
+    attempt(() => {
+      if (!audio.current) (audio.current = new AudioContext()).addEventListener('statechange', (e) => setSound((e.target as AudioContext).state === 'running'))
+      void audio.current.resume().catch(() => {})
+    })
     attempt(() => {
       const blip = audio.current!.createBufferSource()
       blip.buffer = audio.current!.createBuffer(1, 1, audio.current!.sampleRate)
       blip.connect(audio.current!.destination)
       blip.start()
     })
-  }
+  }, [])
+  useEffect(() => () => attempt(() => void audio.current?.close().catch(() => {})), [])
 
-  return { sound, awake: active ? !lost : 'wakeLock' in navigator, startTap }
+  useEffect(() => (active ? unlock() : attempt(() => void audio.current?.suspend().catch(() => {}))), [active, unlock])
+
+  useEffect(() => {
+    if (loud) return ring(audio.current)
+  }, [loud])
+
+  return { sound, awake, unlock }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { sclerotinia } from './assays/sclerotinia'
 import { newRun, withStep } from './run'
-import { clock, OPENED_LATE_MS, remainingMs, sessionClock, timers } from './timer'
+import { alarms, clock, howLong, LOUD_MS, remainingMs, sessionClock } from './timer'
 
 const MIN = 60_000
 
@@ -61,49 +61,61 @@ describe('the guide clock', () => {
   })
 })
 
-describe('which timers run and which ring, from the saved run and the time alone', () => {
-  const opened = 1_700_000_000_000
-  const since = opened - OPENED_LATE_MS
-  const fresh = newRun(sclerotinia, { field: 'F', notes: '' }, opened - 60 * MIN, 'id')
-  /** The run with the warm-up (20 min) and the oil step (30 min) started at these times, and these alarms stopped. */
-  const started = (preheat: number, oil?: number, stopped: string[] = []) => {
-    let run = withStep(fresh, 'preheat', { timerStartedAt: preheat, alarmStopped: stopped.includes('preheat') || undefined })
-    if (oil !== undefined) run = withStep(run, 'oil', { timerStartedAt: oil, alarmStopped: stopped.includes('oil') || undefined })
+describe('which alarms run and which are due, from the saved run and the time alone', () => {
+  const start = 1_700_000_000_000
+  const fresh = newRun(sclerotinia, { field: 'F', notes: '' }, start - 60 * MIN, 'id')
+  /** The run with the warm-up (20 min) and the oil step (30 min) started at these times, their alarms as given. */
+  const started = (preheat: number, oil?: number, alarm: Record<string, 'set' | 'stopped' | undefined> = {}) => {
+    const set = (step: string) => (step in alarm ? alarm[step] : 'set')
+    let run = withStep(fresh, 'preheat', { timerStartedAt: preheat, alarm: set('preheat') })
+    if (oil !== undefined) run = withStep(run, 'oil', { timerStartedAt: oil, alarm: set('oil') })
     return run
   }
   const ids = (ts: { step: { id: string } }[]) => ts.map((t) => t.step.id)
 
   it('runs a timer until its zero, and from that moment it is due, not a moment before', () => {
-    const run = started(opened)
-    expect(ids(timers(run, sclerotinia, opened + 20 * MIN - 1, since).running)).toEqual(['preheat'])
-    expect(ids(timers(run, sclerotinia, opened + 20 * MIN - 1, since).due)).toEqual([])
-    expect(ids(timers(run, sclerotinia, opened + 20 * MIN, since).running)).toEqual([])
-    expect(ids(timers(run, sclerotinia, opened + 20 * MIN, since).due)).toEqual(['preheat'])
+    const run = started(start)
+    expect(ids(alarms(run, sclerotinia, start + 20 * MIN - 1).running)).toEqual(['preheat'])
+    expect(ids(alarms(run, sclerotinia, start + 20 * MIN - 1).due)).toEqual([])
+    expect(ids(alarms(run, sclerotinia, start + 20 * MIN).running)).toEqual([])
+    expect(ids(alarms(run, sclerotinia, start + 20 * MIN).due)).toEqual(['preheat'])
   })
 
-  it('keeps a timer due until it is stopped, however long ago its zero was, if that was after the run was opened', () => {
-    const run = started(opened)
-    expect(ids(timers(run, sclerotinia, opened + 5 * 60 * MIN, since).due)).toEqual(['preheat'])
-    expect(ids(timers(started(opened, undefined, ['preheat']), sclerotinia, opened + 21 * MIN, since).due)).toEqual([])
+  it('keeps an alarm due until it is stopped, however long ago its zero was', () => {
+    expect(ids(alarms(started(start), sclerotinia, start + 3 * 24 * 60 * MIN).due)).toEqual(['preheat'])
+    expect(alarms(started(start, undefined, { preheat: 'stopped' }), sclerotinia, start + 21 * MIN)).toEqual({ running: [], due: [] })
   })
 
-  it('queues timers that ran out close together, oldest first, and the next is due once the first is stopped', () => {
-    const run = started(opened, opened - 10 * MIN + 30_000)
-    const at = opened + 23 * MIN
-    expect(ids(timers(run, sclerotinia, at, since).due)).toEqual(['preheat', 'oil'])
-    expect(ids(timers(started(opened, opened - 10 * MIN + 30_000, ['preheat']), sclerotinia, at, since).due)).toEqual(['oil'])
+  it('queues alarms that came due close together, oldest first, and the next is due once the first is stopped', () => {
+    const at = start + 23 * MIN
+    expect(ids(alarms(started(start, start - 10 * MIN + 30_000), sclerotinia, at).due)).toEqual(['preheat', 'oil'])
+    expect(ids(alarms(started(start, start - 10 * MIN + 30_000, { preheat: 'stopped' }), sclerotinia, at).due)).toEqual(['oil'])
   })
 
-  it('rings for a timer that ran out just before the run was opened, as on a reload, but never one from longer before', () => {
-    expect(ids(timers(started(opened - 20 * MIN - MIN), sclerotinia, opened, since).due)).toEqual(['preheat'])
-    expect(ids(timers(started(opened - 20 * MIN - OPENED_LATE_MS - 1), sclerotinia, opened, since).due)).toEqual([])
-    expect(ids(timers(started(opened - 3 * 60 * MIN), sclerotinia, opened, since).due)).toEqual([])
+  it('has no alarm for a timer not started, or one saved by the app before alarms, running or run out', () => {
+    expect(alarms(fresh, sclerotinia, start)).toEqual({ running: [], due: [] })
+    const before = started(start, undefined, { preheat: undefined })
+    expect(alarms(before, sclerotinia, start + MIN)).toEqual({ running: [], due: [] })
+    expect(alarms(before, sclerotinia, start + 60 * MIN)).toEqual({ running: [], due: [] })
   })
 
-  it('runs no timer not started, and a timer whose start the phone clock moved back past runs on, never due', () => {
-    expect(timers(fresh, sclerotinia, opened, since)).toEqual({ running: [], due: [] })
-    const run = started(opened)
-    expect(ids(timers(run, sclerotinia, opened - 60 * MIN, since).running)).toEqual(['preheat'])
-    expect(ids(timers(run, sclerotinia, opened - 60 * MIN, since).due)).toEqual([])
+  it('runs a timer whose start the phone clock moved back past, never due, and one stopped is never running', () => {
+    expect(ids(alarms(started(start), sclerotinia, start - 60 * MIN).running)).toEqual(['preheat'])
+    expect(ids(alarms(started(start), sclerotinia, start - 60 * MIN).due)).toEqual([])
+    expect(alarms(started(start, undefined, { preheat: 'stopped' }), sclerotinia, start - 60 * MIN)).toEqual({ running: [], due: [] })
+  })
+})
+
+describe('how long ago an alarm came due', () => {
+  it('says it in its largest whole unit, rounded down', () => {
+    expect(howLong(0)).toBe('0 minutes')
+    expect(howLong(MIN)).toBe('1 minute')
+    expect(howLong(LOUD_MS)).toBe('30 minutes')
+    expect(howLong(60 * MIN - 1)).toBe('59 minutes')
+    expect(howLong(60 * MIN)).toBe('1 hour')
+    expect(howLong(119 * MIN)).toBe('1 hour')
+    expect(howLong(23 * 60 * MIN)).toBe('23 hours')
+    expect(howLong(24 * 60 * MIN)).toBe('1 day')
+    expect(howLong(50 * 60 * MIN)).toBe('2 days')
   })
 })

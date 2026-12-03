@@ -5,7 +5,7 @@ import { sclerotinia } from './assays/sclerotinia'
 import { currentStep, newRun, READER_VERSION, SCHEMA, withStep } from './run'
 import type { RunRead } from '../lib/readers'
 import { ROLES } from './reader'
-import { addRun, getPhoto, getRun, listRuns, NewerRun, retakePhoto, saveRead, setStepDone, setTap, startTimer, stopAlarm, takePhoto, type Seen } from './store'
+import { addRun, getPhoto, getRun, listRuns, NewerRun, retakePhoto, saveRead, setStepDone, setTap, startTimer, stopAlarm, onAlarmStopped, takePhoto, type Seen } from './store'
 import { remainingMs } from './timer'
 import { currentUpdate } from './update'
 
@@ -99,7 +99,18 @@ describe('the run store', () => {
     // A screen drawn before a photo was taken still stops it: an alarm has nothing to do with the photo.
     await takePhoto(on('id-alarm'), new Blob(['jpeg'], { type: 'image/jpeg' }))
     await stopAlarm(on('id-alarm', 0), 'preheat')
-    expect((await getRun('id-alarm'))!.steps.preheat).toEqual({ done: true, timerStartedAt: 111, alarmStopped: true })
+    expect((await getRun('id-alarm'))!.steps.preheat).toEqual({ done: true, timerStartedAt: 111, alarm: 'stopped' })
+  })
+
+  it("tells the app's other tabs which run had an alarm stopped, and only those listening for that run hear it", async () => {
+    await addRun(run('heard', 1))
+    await startTimer(on('id-heard'), 'preheat', 111)
+    expect((await getRun('id-heard'))!.steps.preheat).toEqual({ done: false, timerStartedAt: 111, alarm: 'set' })
+    const heard: string[] = []
+    const stops = [onAlarmStopped('id-heard', () => heard.push('this run')), onAlarmStopped('id-other', () => heard.push('another run'))]
+    await stopAlarm(on('id-heard'), 'preheat')
+    await vi.waitFor(() => expect(heard).toEqual(['this run']))
+    stops.forEach((stop) => stop())
   })
 
   it('refuses a change to a run that is not there, and writes nothing', async () => {

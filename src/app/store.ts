@@ -93,15 +93,27 @@ async function change(seen: Seen, edit: (run: Run) => Run | null): Promise<boole
 /** A read run's guide is over: a stale tab still on a step or on the photo can't reopen or restart one. */
 export const setStepDone = (seen: Seen, step: string, done: boolean) => change(seen, (run) => (run.read ? null : withStep(run, step, { done })))
 
-/** Starts the step's timer unless it is already running: the first start wins. */
+/** Starts the step's timer, its alarm set, unless it is already running: the first start wins. */
 export const startTimer = (seen: Seen, step: string, at: number) =>
-  change(seen, (run) => (run.read || run.steps[step]?.timerStartedAt !== undefined ? null : withStep(run, step, { timerStartedAt: at })))
+  change(seen, (run) => (run.read || run.steps[step]?.timerStartedAt !== undefined ? null : withStep(run, step, { timerStartedAt: at, alarm: 'set' })))
 
-/**
- * The grower stopped the step's alarm, so it never rings again, on any screen of the run, read or not. Whatever
- * the take: an alarm has nothing to do with the photo, and a refused stop would ring again.
- */
-export const stopAlarm = (seen: Seen, step: string) => rewrite(seen.id, (run) => withStep(run, step, { alarmStopped: true }))
+/** The app's tabs hear on this when an alarm of run `id` is stopped. */
+const stopped = (id: string) => new BroadcastChannel(`pathoscan-alarm-stopped:${id}`)
+
+/** The step's alarm never rings again, on any screen of the run, in any tab. Whatever the take: a refused stop would ring again. */
+export async function stopAlarm(seen: Seen, step: string) {
+  await rewrite(seen.id, (run) => withStep(run, step, { alarm: 'stopped' }))
+  const tabs = stopped(seen.id)
+  tabs.postMessage(null)
+  tabs.close()
+}
+
+/** Calls `fn` each time another tab stops an alarm of run `id`. Gives the function that stops listening. */
+export function onAlarmStopped(id: string, fn: () => void) {
+  const tabs = stopped(id)
+  tabs.onmessage = fn
+  return () => tabs.close()
+}
 
 /**
  * Saves a photo under a new key and points the run at it, a new take, replacing (and deleting) the photo before.
