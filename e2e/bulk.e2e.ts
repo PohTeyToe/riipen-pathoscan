@@ -11,11 +11,19 @@ test.use({ viewport: { width: 1440, height: 900 }, isMobile: false, hasTouch: fa
 type Pt = [number, number]
 const LABELS = ['+', '−', '1', '2', '3', '4', '5', '6', '7', '8']
 
-/** A synthetic run as a PNG file; `tubes` are the liquid centres in label order. `samples` short of 8 covers the last tubes with paper. */
-function photo(name: string, seed: number, layout: Layout = 'row', samples = 8) {
+/**
+ * A synthetic run as a PNG file; `tubes` are the liquid centres in label order. `samples` short of 8 covers the
+ * last tubes with paper. `turned`: the rack turned round on the bench, so + is at the right-hand end.
+ */
+function photo(name: string, seed: number, layout: Layout = 'row', samples = 8, turned = false) {
   const shot = photograph(makeRun(seed), layout)
   const img: Img = shot.img
   let tubes = shot.tubes
+  if (turned) {
+    const px = new Uint32Array(img.data.buffer)
+    for (let y = 0; y < img.height; y++) px.subarray(y * img.width, (y + 1) * img.width).reverse()
+    tubes = tubes.map(([x, y]) => [img.width - 1 - x, y])
+  }
   if (samples < 8) {
     const px = new Uint32Array(img.data.buffer)
     const x0 = Math.floor((tubes[samples + 1][0] + tubes[samples + 2][0]) / 2)
@@ -54,12 +62,16 @@ async function clickPhoto(page: Page, p: Photo, [x, y]: Pt) {
 async function onShow(page: Page, p: Photo) {
   await expect(page.locator('.panel .file')).toHaveText(p.name)
   await expect(heading(page)).toHaveText(p.tubes.length === 10 ? '10 tubes' : `${p.tubes.length} of 10 tubes`)
+  await expect(page.locator('.shot svg')).toBeVisible()
 }
-/** Labels photo `p` tube by tube, in `order` (label order by default), and reads it. */
-async function labelByHand(page: Page, p: Photo, order = p.tubes.map((_, i) => i)) {
+/** The build the server serves, as the page's CSV names it. */
+const servedBuild = async (page: Page) => ((await (await page.request.get('/app-version.json')).json()) as { build: string }).build
+const READER_VERSION = readFileSync(new URL('../src/app/run.ts', import.meta.url), 'utf8').match(/READER_VERSION = '([^']+)'/)![1]
+/** Labels photo `p` tube by tube, in `order` (label order by default), after `done` labels already given, and reads it. */
+async function labelByHand(page: Page, p: Photo, order = p.tubes.map((_, i) => i), done = 0) {
   for (const [k, i] of order.entries()) {
     await clickPhoto(page, p, p.tubes[i])
-    await expect(heading(page)).toHaveText(`${k + 1} of ${p.tubes.length} labelled`)
+    await expect(heading(page)).toHaveText(`${done + k + 1} of ${p.tubes.length} labelled`)
   }
   await page.keyboard.press('Enter')
 }
@@ -95,11 +107,12 @@ test('photos dropped on the page are labelled, offered the last layout to check,
   const a = photo('IMG_1.png', 0)
   const b = photo('IMG_2.png', 1)
   const c = photo('IMG_3.png', 2)
+  const e = photo('IMG_2b.png', 1, 'row', 8, true)
   const d = photo('IMG_10.png', 0, '2x5')
-  await drop(page, [d, c, a, b])
-  await expect(page.getByText('Added 4 photos.')).toBeVisible()
+  await drop(page, [d, c, a, e, b])
+  await expect(page.getByText('Added 5 photos.')).toBeVisible()
   // In name order, numbers as numbers.
-  await expect(page.locator('.queue .name')).toHaveText(['IMG_1.png', 'IMG_2.png', 'IMG_3.png', 'IMG_10.png'])
+  await expect(page.locator('.queue .name')).toHaveText(['IMG_1.png', 'IMG_2.png', 'IMG_2b.png', 'IMG_3.png', 'IMG_10.png'])
 
   // The first photo: the rings, then the tubes clicked in the order on the paper. A ring clicked comes off,
   // and Backspace puts it back.
@@ -129,33 +142,37 @@ test('photos dropped on the page are labelled, offered the last layout to check,
   await expect(heading(page)).toHaveText('0 of 10 labelled')
   await labelByHand(page, a)
 
-  // The second photo has the same layout: its labels are offered, drawn on the photo, + and − shown large, and
-  // can't be taken for a moment, so a double Enter never accepts labels nobody saw.
+  // The second photo has the same layout: its labels are offered, drawn on the photo, and nothing is taken until
+  // the positive control is clicked. Enter does nothing here.
   await onShow(page, b)
   await page.keyboard.press('Enter')
-  await expect(page.locator('.offer')).toContainText('Labelled like the last photo (IMG_1.png)')
-  await expect(page.locator('.offer figcaption')).toHaveText(['+ positive control', '− negative control'])
+  await expect(heading(page)).toHaveText('Click the positive control (+)')
+  await expect(page.locator('.offer')).toContainText('Labels from the last photo (IMG_1.png) are drawn on this one.')
+  await expect(page.locator('.offer figcaption')).toHaveText(['Offered as + positive control', '+ if the rack was turned round'])
   expect(await drawnLabels(page, b)).toEqual(b.tubes.map((_, i) => [i, LABELS[i]]))
-  const read = page.getByRole('button', { name: /Labels are right: read/ })
-  await expect(read).toBeDisabled()
-  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: /Read this photo/ })).toHaveCount(0)
+  for (let k = 0; k < 3; k++) await page.keyboard.press('Enter')
   await expect(page.locator('.panel .file')).toHaveText('IMG_2.png')
-  await expect(read).toBeEnabled()
-  // Nor does Enter held down: only a fresh press.
-  await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true })))
-  await expect(page.locator('.panel .file')).toHaveText('IMG_2.png')
-  await page.keyboard.press('Enter')
+  await clickPhoto(page, b, b.tubes[0])
 
-  // The third photo: the offer is cleared and the controls given the wrong way round. The reader refuses the run.
+  // The third is the same rack turned round: + is at the other end. A click there reads it turned round.
+  await onShow(page, e)
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.offer')).toBeVisible()
+  await clickPhoto(page, e, e.tubes[0])
+
+  // The fourth photo: a click on a tube that is neither offered + turns the offer down, and that tube is +. Here
+  // the controls are given the wrong way round, so the reader refuses the run.
   await onShow(page, c)
   await page.keyboard.press('Enter')
   await expect(page.locator('.offer')).toBeVisible()
-  await page.keyboard.press('c')
-  await expect(heading(page)).toHaveText('0 of 10 labelled')
+  await clickPhoto(page, c, c.tubes[1])
   await expect(page.locator('.offer')).toHaveCount(0)
-  await labelByHand(page, c, [1, 0, 2, 3, 4, 5, 6, 7, 8, 9])
+  await expect(page.getByText("That wasn't the tube the offer marked +")).toBeVisible()
+  await expect(heading(page)).toHaveText('1 of 10 labelled')
+  await labelByHand(page, c, [0, 2, 3, 4, 5, 6, 7, 8, 9], 1)
 
-  // The fourth sits in two rows: nothing is offered, and the page says why.
+  // The fifth sits in two rows: nothing is offered, and the page says why.
   await onShow(page, d)
   await page.keyboard.press('Enter')
   await expect(page.getByText('Not labelled like the last photo: The tubes sit differently from the last photo.')).toBeVisible()
@@ -164,9 +181,9 @@ test('photos dropped on the page are labelled, offered the last layout to check,
 
   // The table: one row per tube, photo by photo, each with its tube's picture.
   await page.getByRole('button', { name: /^Readings/ }).click()
-  await expect(page.getByRole('heading', { name: '4 photos read' })).toBeVisible()
-  await expect(page.getByText('3 valid runs, 1 invalid run. 32 samples.')).toBeVisible()
-  await expect(page.locator('table.readings.all tbody tr')).toHaveCount(40)
+  await expect(page.getByRole('heading', { name: '5 photos read' })).toBeVisible()
+  await expect(page.getByText('4 valid runs, 1 invalid run. 40 samples.')).toBeVisible()
+  await expect(page.locator('table.readings.all tbody tr')).toHaveCount(50)
   const first = rowsFor(page, 'IMG_1.png')
   await expect(first.locator('td.tube')).toHaveText(LABELS)
   await expect(first.locator('td.call')).toHaveText(['Positive', 'Negative', 'Negative', 'Positive', 'Negative', 'Held', 'Positive', 'Negative', 'Negative', 'Negative'])
@@ -178,7 +195,10 @@ test('photos dropped on the page are labelled, offered the last layout to check,
   for (const img of await page.locator('table.readings.all img').all()) await expect(img).toHaveAttribute('src', /^data:image\/jpeg;base64,/)
   await expect.poll(() => first.first().locator('img').evaluate((e: HTMLImageElement) => e.naturalWidth)).toBeGreaterThan(0)
   const second = rowsFor(page, 'IMG_2.png')
-  await expect(second.first()).toContainText('Labelled like the photo before, checked.')
+  await expect(second.first()).toContainText("Labels: As the last photo's, + confirmed.")
+  const turned = rowsFor(page, 'IMG_2b.png')
+  await expect(turned.first()).toContainText("Labels: As the last photo's turned round, + confirmed.")
+  await expect(turned.first().locator('td.run strong')).toHaveText('Valid run')
   const bad = rowsFor(page, 'IMG_3.png')
   await expect(bad.first().locator('td.run')).toContainText('Invalid run')
   await expect(bad.first().locator('td.run')).toContainText('wrong way round')
@@ -186,7 +206,7 @@ test('photos dropped on the page are labelled, offered the last layout to check,
 
   // Their results: one of their positives the reader called Negative, one of their negatives it called
   // Positive, a held tube, an agreement, a tube in the invalid run, a control (never compared), a photo
-  // that isn't here, and two lines that can't be used. Names match by path, name or name less its extension.
+  // that isn't here, two lines that can't be used, a tube given two results, and a name with no extension.
   const csv = [
     'photo,tube,result',
     'IMG_2.png,+,Positive',
@@ -198,11 +218,31 @@ test('photos dropped on the page are labelled, offered the last layout to check,
     'IMG_1.png,9,Positive',
     'IMG_9.png,2,Negative',
     'IMG_1.png,3,maybe',
+    'IMG_2.png,5,Positive',
+    'IMG_2.png,5,Negative',
   ].join('\r\n')
   await page.locator('input[accept*=".csv"]').setInputFiles({ name: 'ours.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
-  await expect(page.getByText('Loaded 7 results from ours.csv.')).toBeVisible()
-  await expect(page.getByText(`2 lines not used: line 8, "9" isn't a tube label (+, −, or 1 to 8); line 10, "maybe" isn't Positive or Negative`)).toBeVisible()
-  await expect(page.getByText(/^1 result of yours doesn't match a photo here: IMG_9\.png \(2\)/)).toBeVisible()
+  // The import report: every line, by what became of it.
+  const report = page.getByRole('status', { name: 'Import report' })
+  await expect(report.getByRole('heading')).toHaveText('Your results: 11 lines loaded from ours.csv')
+  await expect(report.locator('> ul > li > strong')).toHaveText([
+    'Conflict, not used: 2',
+    'Matches no photo: 1',
+    "Line can't be read: 2",
+    'Compared, matched by file name only: 1',
+    'A control, not compared: 1',
+    'Compared: 4',
+  ])
+  await expect(report).toContainText('line 11: IMG_2.png, 5, Positive. Lines 11 and 12 give this tube different results. None is used.')
+  await expect(report).toContainText('line 9: IMG_9.png, 2, Negative. No photo here has this name.')
+  await expect(report).toContainText(`line 8: IMG_1.png, 9, Positive. "9" isn't a tube: +, −, or 1 to 8.`)
+  await expect(report).toContainText('line 6: IMG_1, 1, Positive. Matched to IMG_1.png by its file name only.')
+  const reported = page.waitForEvent('download')
+  await report.getByRole('button', { name: 'Download the import report (CSV)' }).click()
+  const reportText = readFileSync((await (await reported).path())!, 'utf8')
+  expect(reportText.slice(1).trimEnd().split('\r\n')).toHaveLength(12)
+  expect(reportText).toContain('ours.csv,12,IMG_2.png,5,Negative,"Conflict, not used",Lines 11 and 12 give this tube different results. None is used.,IMG_2.png\r\n')
+  await expect(rowsFor(page, 'IMG_2.png').nth(6).locator('td.verdict')).toHaveText('Your results differ: see the import report')
   const tally = page.locator('.tally dd')
   await expect(tally).toHaveText(['1', '1', '1', '1', '1'])
   // The differences first, their positive called Negative at the very top.
@@ -233,13 +273,19 @@ test('photos dropped on the page are labelled, offered the last layout to check,
   expect(file.suggestedFilename()).toMatch(/^pathoscan-readings-\d{4}-\d\d-\d\d\.csv$/)
   const text = readFileSync((await file.path())!, 'utf8')
   const [head, ...lines] = text.slice(1).trimEnd().split('\r\n')
-  expect(head).toBe('File,Tube,Place between controls (%),Reader call,Why held,Gap between controls (degrees),Run,Run notes,Your result,Comparison,Labels given,Reader version,Build')
-  expect(lines).toHaveLength(40)
+  expect(head).toBe('File,Tube,Place between controls (%),Reader call,Why held,Gap between controls (degrees),Run,Run notes,Your result,Comparison,Labels given,Reader version,Build,Browser')
+  expect(lines).toHaveLength(50)
   expect(lines[0]).toMatch(/^IMG_1\.png,POS,,Positive,,\d+(\.\d)?,Valid run,/)
-  expect(lines[2]).toMatch(/^IMG_1\.png,1,-?\d+,Negative,,[\d.]+,Valid run,[^,]*,Positive,"Their positive, called Negative",Tube by tube,\d+,\w+$/)
+  // Each row names what read its photo: the reader version, the build served, and the browser.
+  const browser = page.context().browser()!.browserType().name() === 'chromium' ? 'Chrome' : 'Safari'
+  expect(lines[2]).toMatch(/^IMG_1\.png,1,-?\d+,Negative,,[\d.]+,Valid run,[^,]*,Positive,"Their positive, called Negative",Tube by tube,/)
+  const by = lines[2].split(',').slice(-3)
+  expect(by.slice(0, 2)).toEqual([READER_VERSION, await servedBuild(page)])
+  expect(by[2]).toMatch(new RegExp(`^(Headless )?${browser} \\d`))
   expect(lines[5]).toMatch(/^IMG_1\.png,4,\d+,Held,Between the controls \(\d+%\)\. Read by eye\.,/)
-  expect(lines[10]).toContain("As the last photo's, checked")
-  expect(lines[20]).toContain('Invalid run')
+  expect(lines[10]).toContain("As the last photo's, + confirmed")
+  expect(lines[20]).toContain("As the last photo's turned round, + confirmed")
+  expect(lines[30]).toContain('Invalid run')
 
   // Printing: every control is left off the page, and each result shows as a word.
   await page.evaluate(() => (window.print = () => void ((window as unknown as { printed: boolean }).printed = true)))
@@ -255,8 +301,9 @@ test('photos dropped on the page are labelled, offered the last layout to check,
   await page.reload()
   await expect(page.getByRole('button', { name: /^Label photos/ })).toContainText('0 to label')
   await page.getByRole('button', { name: /^Readings/ }).click()
-  await expect(page.locator('table.readings.all tbody tr')).toHaveCount(40)
+  await expect(page.locator('table.readings.all tbody tr')).toHaveCount(50)
   await expect(page.locator('.tally dd')).toHaveText(['1', '1', '1', '1', '1'])
+  await expect(page.getByRole('status', { name: 'Import report' }).getByRole('heading')).toHaveText('Your results: 11 lines loaded from ours.csv')
   await expect(page.locator('table.diffs tbody tr').first()).toHaveClass('missed')
 
   // A photo opened from the table can be labelled again; its reading leaves the table until then.
@@ -271,7 +318,7 @@ test('photos dropped on the page are labelled, offered the last layout to check,
   await labelByHand(page, c)
   await page.getByRole('button', { name: /^Readings/ }).click()
   await expect(rowsFor(page, 'IMG_3.png').first().locator('td.run strong')).toHaveText('Valid run')
-  await expect(page.getByText('4 valid runs, 0 invalid runs. 32 samples.')).toBeVisible()
+  await expect(page.getByText('5 valid runs, 0 invalid runs. 40 samples.')).toBeVisible()
 
   // blob: and data: are the page's own photos and pictures, never sent anywhere.
   expect(requests.filter((u) => /^https?:/.test(u) && new URL(u).origin !== new URL(page.url()).origin)).toEqual([])
@@ -317,4 +364,141 @@ test("photos and a folder picked from disk: a file that isn't a photo is left ou
   await expect(rowsFor(page, 'short.png').locator('td.tube')).toHaveText(LABELS.slice(0, 8))
   await expect(page.getByText(/2 photos still being opened|6 photos still to label/)).toBeVisible()
   await expect(page.getByText(/1 photo that couldn't be opened \(broken\.jpg\)/)).toBeVisible()
+
+  // A result for a tube the run doesn't have is in the import report, not lost.
+  await page.locator('input[accept*=".csv"]').setInputFiles({ name: 'short.csv', mimeType: 'text/csv', buffer: Buffer.from('File,Tube,Your result\nshort.png,8,Positive\nshort.png,6,Negative\n') })
+  const report = page.getByRole('status', { name: 'Import report' })
+  await expect(report.locator('> ul > li > strong')).toHaveText(['No such tube in that run: 1', 'Compared: 1'])
+  await expect(report).toContainText("line 2: short.png, 8, Positive. That photo's run has 6 samples.")
+  // A file without the headings is refused, and says why.
+  await page.locator('input[accept*=".csv"]').setInputFiles({ name: 'bare.csv', mimeType: 'text/csv', buffer: Buffer.from('short.png,1,Positive\n') })
+  await expect(page.getByText('Not loaded: The first line of bare.csv must name its columns: File, Tube and Your result.')).toBeVisible()
+})
+
+test('labels offered from the last photo are never taken before the photo is on the screen', async ({ page }) => {
+  // The kept photos are read from storage only when the test lets them.
+  await page.addInitScript(() => {
+    const w = window as unknown as { hold: boolean; held: (() => void)[] }
+    ;[w.hold, w.held] = [false, []]
+    const get = IDBObjectStore.prototype.get
+    IDBObjectStore.prototype.get = function (this: IDBObjectStore, key: IDBValidKey | IDBKeyRange) {
+      const req = get.call(this, key)
+      if (w.hold && this.name === 'photos') {
+        let on: ((e: Event) => void) | null = null
+        Object.defineProperty(req, 'onsuccess', { set: (f) => (on = f), get: () => on })
+        req.addEventListener('success', (e) => w.held.push(() => on?.call(req, e)))
+      }
+      return req
+    }
+  })
+  await page.goto('/bulk.html')
+  const [a, b] = [photo('IMG_1.png', 0), photo('IMG_2.png', 1)]
+  await page.locator('input[type=file][multiple]').first().setInputFiles([a, b])
+  await onShow(page, a)
+  await page.keyboard.press('Enter')
+  await page.evaluate(() => ((window as unknown as { hold: boolean }).hold = true))
+  await labelByHand(page, a)
+
+  // IMG_2 on show, its photo not yet out of storage: Enter, then again after a pause, does nothing.
+  await expect(page.locator('.panel .file')).toHaveText('IMG_2.png')
+  await expect(page.locator('.stage')).toHaveText('Opening…')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(800)
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await expect(heading(page)).toHaveText('10 tubes')
+  await expect(page.getByRole('button', { name: /Rings are right/ })).toBeDisabled()
+  await expect(page.locator('.queue li').filter({ hasText: 'IMG_2.png' })).toContainText('To label')
+
+  // The photo on the screen: still only a click on + takes the labels.
+  await page.evaluate(() => (window as unknown as { held: (() => void)[] }).held.forEach((f) => f()))
+  await onShow(page, b)
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.offer')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(800)
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.queue li').filter({ hasText: 'IMG_2.png' })).toContainText('To label')
+  // Tab to the ring offered as + and press it: a keyboard can confirm too, with the same information.
+  await page.getByRole('button', { name: /offered as \+: press if it is the positive control/ }).press('Enter')
+  await expect(page.locator('.queue li').filter({ hasText: 'IMG_2.png' })).not.toContainText('To label')
+})
+
+test('the file pickers open from the keyboard', async ({ page }) => {
+  await page.goto('/bulk.html')
+  const opens = async (name: string, folder: boolean) => {
+    const chosen = page.waitForEvent('filechooser')
+    await page.getByRole('button', { name, exact: true }).focus()
+    await page.keyboard.press('Enter')
+    const chooser = await chosen
+    expect(chooser.isMultiple()).toBe(!folder)
+    expect(await chooser.element().getAttribute('webkitdirectory')).toBe(folder ? '' : null)
+    return chooser
+  }
+  await opens('Choose photos', false)
+  await opens('Choose a folder', true)
+  await (await opens('Choose photos', false)).setFiles([photo('IMG_1.png', 0)])
+  await page.getByRole('button', { name: /^Readings/ }).click()
+  const chosen = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: 'Load your results (CSV)' }).focus()
+  await page.keyboard.press('Enter')
+  expect(await (await chosen).element().getAttribute('accept')).toContain('.csv')
+})
+
+test('a second tab says the page is open elsewhere and does nothing; a browser without Web Locks is refused', async ({ page, context }) => {
+  await page.goto('/bulk.html')
+  await expect(page.getByRole('heading', { name: 'Drop photos or a folder of photos here' })).toBeVisible()
+  const other = await context.newPage()
+  await other.goto('/bulk.html')
+  await expect(other.getByRole('alert')).toHaveText(/^The bulk reader is already open in another tab or window of this browser\./)
+  await expect(other.getByRole('button')).toHaveCount(0)
+  // The first tab goes on working; once it closes, a reload of the other starts.
+  await page.locator('input[type=file][multiple]').first().setInputFiles([photo('IMG_1.png', 0)])
+  await expect(page.getByText('Added 1 photo.')).toBeVisible()
+  await page.close()
+  await other.reload()
+  await expect(other.locator('.queue .name')).toHaveText(['IMG_1.png'])
+
+  const old = await context.newPage()
+  await old.addInitScript(() => Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined }))
+  await old.goto('/bulk.html')
+  await expect(old.getByRole('alert')).toHaveText(/^This browser can't make sure only one tab works on the bulk reader at a time/)
+})
+
+test("a write the browser refuses shows what wasn't saved and why, keeps nothing on screen that isn't saved, and Try again goes on", async ({ page }) => {
+  // Every write fails as a full disk would make it, while the test says so.
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+      if ((window as unknown as { full?: boolean }).full) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+      return put.apply(this, args)
+    }
+  })
+  const full = (on: boolean) => page.evaluate((on) => ((window as unknown as { full?: boolean }).full = on), on)
+  await page.goto('/bulk.html')
+  const a = photo('IMG_1.png', 0)
+  await page.locator('input[type=file][multiple]').first().setInputFiles([a])
+  await onShow(page, a)
+  await full(true)
+  await page.keyboard.press('Enter')
+  await labelByHand(page, a)
+  const failed = page.locator('.failed')
+  await expect(failed).toContainText("Couldn't save the labels of IMG_1.png: it isn't kept, and the page shows things as they were before.")
+  await expect(failed).toContainText('(The browser said: QuotaExceededError: The quota has been exceeded.)')
+  await expect(page.locator('.queue li').first()).toContainText('To label')
+  // Loading results fails the same way, and shows no report.
+  await page.getByRole('button', { name: /^Readings/ }).click()
+  await page.locator('input[accept*=".csv"]').setInputFiles({ name: 'ours.csv', mimeType: 'text/csv', buffer: Buffer.from('File,Tube,Your result\nIMG_1.png,1,Positive\n') })
+  await expect(failed).toContainText("Couldn't save your results from ours.csv")
+  await expect(page.getByRole('status', { name: 'Import report' })).toHaveCount(0)
+
+  await full(false)
+  await failed.getByRole('button', { name: 'Try again' }).click()
+  await expect(failed).toHaveCount(0)
+  await page.locator('input[accept*=".csv"]').setInputFiles({ name: 'ours.csv', mimeType: 'text/csv', buffer: Buffer.from('File,Tube,Your result\nIMG_1.png,1,Positive\n') })
+  await expect(page.getByRole('status', { name: 'Import report' })).toContainText('Photo not read: 1')
+  await page.reload()
+  await expect(page.locator('.queue li').first()).toContainText('To label')
+  await page.getByRole('button', { name: /^Readings/ }).click()
+  await expect(page.getByRole('status', { name: 'Import report' })).toContainText('Photo not read: 1')
 })
