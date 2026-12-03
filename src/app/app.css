@@ -231,7 +231,8 @@ h1 {
 .body .btn.ghost {
   align-self: stretch;
 }
-.btn[data-arming] {
+.btn[data-arming],
+.alarm[data-arming] .btn {
   opacity: 0.5;
 }
 .btn:disabled:not([data-arming]) {

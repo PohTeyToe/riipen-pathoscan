@@ -19,8 +19,8 @@ export const noAdvice = (assay: Assay) =>
     ? `The spray rule needs all ${assay.rule.samples} samples, so this run gets no spray advice.`
     : 'This test has no spray rule in the app, so this run gets no spray advice.'
 
-/** Drawn from the stored run only. The reader doesn't run again. */
-export function Result({ run, assay, act, error }: { run: Run; assay: Assay; act: (write: () => Promise<unknown>) => Promise<void>; error: ReactNode }) {
+/** Drawn from the stored run only. The reader doesn't run again. `note`: what the grower must do so a running timer rings, if anything (Guide). */
+export function Result({ run, assay, act, note, error }: { run: Run; assay: Assay; act: (write: () => Promise<unknown>) => Promise<void>; note?: ReactNode; error: ReactNode }) {
   const url = usePhoto(run.photoKey)
   const read = run.read!
   const roles = run.roles!
@@ -81,6 +81,7 @@ export function Result({ run, assay, act, error }: { run: Run; assay: Assay; act
               <p className="note">A guide, not a diagnosis.</p>
             </>
           )}
+          {note}
           {asksRetake(read) && (
             // Back to the photo step for this run: the guide's progress stays, the photo and its read go.
             <Action ghost onClick={() => act(() => retakePhoto(run))}>

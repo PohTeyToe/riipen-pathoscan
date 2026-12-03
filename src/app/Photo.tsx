@@ -46,6 +46,8 @@ interface Props {
   act: (write: () => Promise<unknown>) => Promise<void>
   /** The Back button, given what to do the moment it is tapped. */
   back: (leaving: () => void) => ReactNode
+  /** What the grower must do so a running timer rings, if anything (Guide). */
+  note?: ReactNode
   error: ReactNode
 }
 
@@ -59,7 +61,7 @@ interface Props {
  * the photo larger in a box that scrolls on its own, so a finger covers less of it; the rule is the same, as
  * each tap tells it the photo pixels per CSS pixel it was made at.
  */
-export function Photo({ run, assay, act, back, error }: Props) {
+export function Photo({ run, assay, act, back, note, error }: Props) {
   const [shot, setShot] = useState<{ url: string; img: Img }>()
   /** The tubes, one per ring on show (reader.tubeAt): the finder's boxes, then what the taps leave. */
   const [tubes, setTubes] = useState<Region[]>([])
@@ -209,6 +211,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
         <main className="body">
           <h1>Take photo</h1>
           <p className="lead">All the tubes, + and − too, on white paper, in shade.</p>
+          {note}
           {status}
           {error}
         </main>
@@ -257,6 +260,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
               Zoom in
             </button>
           </div>
+          {note}
           {status}
           {error}
         </div>

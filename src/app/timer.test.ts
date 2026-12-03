@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { clock, remainingMs, RING_LATE_MS, ringsAt, sessionClock } from './timer'
+import { sclerotinia } from './assays/sclerotinia'
+import { newRun, withStep } from './run'
+import { clock, OPENED_LATE_MS, remainingMs, sessionClock, timers } from './timer'
 
 const MIN = 60_000
 
@@ -59,31 +61,49 @@ describe('the guide clock', () => {
   })
 })
 
-describe("when a timer's alarm starts to ring", () => {
-  const start = 1_700_000_000_000
-  const end = start + 20 * MIN
+describe('which timers run and which ring, from the saved run and the time alone', () => {
+  const opened = 1_700_000_000_000
+  const since = opened - OPENED_LATE_MS
+  const fresh = newRun(sclerotinia, { field: 'F', notes: '' }, opened - 60 * MIN, 'id')
+  /** The run with the warm-up (20 min) and the oil step (30 min) started at these times, and these alarms stopped. */
+  const started = (preheat: number, oil?: number, stopped: string[] = []) => {
+    let run = withStep(fresh, 'preheat', { timerStartedAt: preheat, alarmStopped: stopped.includes('preheat') || undefined })
+    if (oil !== undefined) run = withStep(run, 'oil', { timerStartedAt: oil, alarmStopped: stopped.includes('oil') || undefined })
+    return run
+  }
+  const ids = (ts: { step: { id: string } }[]) => ts.map((t) => t.step.id)
 
-  it('rings once the time is up, not a moment before', () => {
-    expect(ringsAt(start, 20, end - 1)).toBe(false)
-    expect(ringsAt(start, 20, end)).toBe(true)
+  it('runs a timer until its zero, and from that moment it is due, not a moment before', () => {
+    const run = started(opened)
+    expect(ids(timers(run, sclerotinia, opened + 20 * MIN - 1, since).running)).toEqual(['preheat'])
+    expect(ids(timers(run, sclerotinia, opened + 20 * MIN - 1, since).due)).toEqual([])
+    expect(ids(timers(run, sclerotinia, opened + 20 * MIN, since).running)).toEqual([])
+    expect(ids(timers(run, sclerotinia, opened + 20 * MIN, since).due)).toEqual(['preheat'])
   })
 
-  it('still rings for a page that sees the time is up a minute late, as a phone holding the page back can', () => {
-    expect(ringsAt(start, 20, end + 60_000)).toBe(true)
-    expect(RING_LATE_MS).toBe(2 * MIN)
+  it('keeps a timer due until it is stopped, however long ago its zero was, if that was after the run was opened', () => {
+    const run = started(opened)
+    expect(ids(timers(run, sclerotinia, opened + 5 * 60 * MIN, since).due)).toEqual(['preheat'])
+    expect(ids(timers(started(opened, undefined, ['preheat']), sclerotinia, opened + 21 * MIN, since).due)).toEqual([])
   })
 
-  it('never rings on a run opened later, minutes or hours after its time was up', () => {
-    expect(ringsAt(start, 20, end + RING_LATE_MS)).toBe(false)
-    expect(ringsAt(start, 20, end + 3 * 60 * MIN)).toBe(false)
+  it('queues timers that ran out close together, oldest first, and the next is due once the first is stopped', () => {
+    const run = started(opened, opened - 10 * MIN + 30_000)
+    const at = opened + 23 * MIN
+    expect(ids(timers(run, sclerotinia, at, since).due)).toEqual(['preheat', 'oil'])
+    expect(ids(timers(started(opened, opened - 10 * MIN + 30_000, ['preheat']), sclerotinia, at, since).due)).toEqual(['oil'])
   })
 
-  it('never rings again once the grower stopped it', () => {
-    expect(ringsAt(start, 20, end, true)).toBe(false)
+  it('rings for a timer that ran out just before the run was opened, as on a reload, but never one from longer before', () => {
+    expect(ids(timers(started(opened - 20 * MIN - MIN), sclerotinia, opened, since).due)).toEqual(['preheat'])
+    expect(ids(timers(started(opened - 20 * MIN - OPENED_LATE_MS - 1), sclerotinia, opened, since).due)).toEqual([])
+    expect(ids(timers(started(opened - 3 * 60 * MIN), sclerotinia, opened, since).due)).toEqual([])
   })
 
-  it('never rings for a timer not started, or when the phone clock moved back past its start', () => {
-    expect(ringsAt(undefined, 20, end)).toBe(false)
-    expect(ringsAt(start, 20, start - 60 * MIN)).toBe(false)
+  it('runs no timer not started, and a timer whose start the phone clock moved back past runs on, never due', () => {
+    expect(timers(fresh, sclerotinia, opened, since)).toEqual({ running: [], due: [] })
+    const run = started(opened)
+    expect(ids(timers(run, sclerotinia, opened - 60 * MIN, since).running)).toEqual(['preheat'])
+    expect(ids(timers(run, sclerotinia, opened - 60 * MIN, since).due)).toEqual([])
   })
 })

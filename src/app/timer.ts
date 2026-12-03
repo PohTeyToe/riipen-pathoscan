@@ -1,5 +1,8 @@
 // A step timer is only its start time, stored in the run, so a reload or a killed tab loses nothing.
 
+import type { Assay, Step } from './assays/assay'
+import type { Run } from './run'
+
 /** Milliseconds left on a timer of `minutes` that started at `startedAt`. Elapsed time is clamped to >= 0, so a clock that moved back shows the full time, never more. */
 export function remainingMs(startedAt: number, minutes: number, now: number): number {
   const elapsed = Math.max(0, now - startedAt)
@@ -7,20 +10,33 @@ export function remainingMs(startedAt: number, minutes: number, now: number): nu
 }
 
 /**
- * How long after zero a timer can still start to ring: time for a page the phone held back to see it run out,
- * and for a grower back in the app a moment late. Never a run opened later than that.
+ * A timer that ran out before its run was opened rings if that was less than this before: a reload, or a phone
+ * that reopened the page, a moment late. A run opened later never rings for it.
  */
-export const RING_LATE_MS = 2 * 60_000
+export const OPENED_LATE_MS = 2 * 60_000
+
+/** A started timer of a run: its step, when it reaches zero, and whether the grower stopped its alarm. */
+export interface Timer {
+  step: Step
+  end: number
+  stopped: boolean
+}
 
 /**
- * Whether a timer of `minutes` that started at `startedAt` starts to ring at `now`: it has run out, less than
- * RING_LATE_MS ago, and its alarm hasn't been stopped (`stopped`, kept with the run, so a reload doesn't ring it
- * again). Once it rings it rings until stopped, however long that takes (Guide).
+ * The run's timers at `now`, from the saved run alone: those still counting down (`running`), and those due to
+ * ring (`due`), oldest first: at zero, the alarm not stopped, and run out since `since`, when the run was opened
+ * less OPENED_LATE_MS. The app rings for the first due one while the run is on screen, and Stop stores it stopped,
+ * which leaves the next.
  */
-export function ringsAt(startedAt: number | undefined, minutes: number, now: number, stopped = false): boolean {
-  if (startedAt === undefined || stopped) return false
-  const late = now - startedAt - minutes * 60_000
-  return late >= 0 && late < RING_LATE_MS
+export function timers(run: Run, assay: Assay, now: number, since: number) {
+  const started = assay.steps.flatMap((step): Timer[] => {
+    const at = run.steps[step.id]
+    return step.timerMin === undefined || at?.timerStartedAt === undefined ? [] : [{ step, end: at.timerStartedAt + step.timerMin * 60_000, stopped: !!at.alarmStopped }]
+  })
+  return {
+    running: started.filter((t) => t.end > now),
+    due: started.filter((t) => t.end <= now && t.end >= since && !t.stopped).sort((a, b) => a.end - b.end),
+  }
 }
 
 /** "19:05". Rounds up, so a running timer shows 0:00 only once it is done. */
