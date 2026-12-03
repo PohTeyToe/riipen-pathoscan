@@ -65,10 +65,20 @@ In short (details and numbers in [docs/method-notes.md](docs/method-notes.md)):
 1. It finds the liquid in each ring and takes its median colour, divided by the white of the paper right around the tube, as a hue.
 2. It places each sample on a scale from the negative control (0) to the positive control (1).
 3. A curve fit on synthetic runs turns that place into a score. Positive at 80% or more, negative at 20% or less, held in between. A tube is called only when every colour the photo's light allows gives the same answer.
-4. Checks come first. Controls that don't separate make an Invalid run. A control the photo can't show (no colour, or clipped by the camera) makes it Photo not read. A sample with too few clear pixels, glare, too little colour, clipping or an odd size is held with its reason.
+4. Checks come first. Controls that don't separate make an Invalid run. A control the photo can't show (no colour, or clipped by the camera) makes it Photo not read. A sample with too few clear pixels, glare, too little colour, clipping or an odd size is held with its reason. On this branch, so is one with light added on top of its liquid (below).
 5. Spray advice: Sclerotinia on canola, treat at 2 positives of 8 samples. Other tests and other sample counts get no advice.
 
 The reader code is `src/lib/find.ts` (finding and measuring), `src/lib/color.ts` (colour maths) and `src/lib/readers.ts` (the calls). The model is two numbers and two cutoffs in `data/eval.json`. `src/app/reader.ts` connects the reader to the Photo screen.
+
+### Experimental: the added-light hold
+
+On this branch only, not in the live app. The reader takes the colour of the liquid it sees. Light from a flash, a lamp or a window falling on a tube adds to that colour, and no other check notices it. This hold asks the grower to read such a tube by eye.
+
+- A sample's colour against the paper should sit near the line from the run's negative control to its positive control, in linear light. Light added on top raises every channel by about the same amount. `addedLight` in `src/lib/readers.ts` fits that line plus an even layer of light, and a tube the reader would call is held when the layer is at least `QC.maxAddedLight`, 0.12 of the paper's white. Its reason is "Light on this tube (a flash, lamp or window) may change its colour. Read by eye.", and a run note asks for a retake with the flash off and no lamp or window shining on the tubes.
+- It only turns a call into a hold. It never changes a call, and it does not check the controls: they set the line.
+- It is a rule of thumb, not physics. The dye, the tube's shape and the depth of the liquid can move a clean colour off the line, so it can hold a tube no light fell on.
+- The setting is frozen as of this commit. It was chosen on photos held privately, and it stays as it is while it is tested on new photos with a flash.
+- On the synthetic held-out runs (`npm run eval`) it holds 4 more of the 16,000 samples, all positives the reader called right, and in each sweep 1 more of 320.
 
 ## What stays on the phone
 
@@ -107,11 +117,11 @@ PathoScan's own photos have also been read with `check-app-path.ts` and `read-ru
 | | Wrong | Held | Right among calls made |
 |---|---|---|---|
 | Fixed cut | 1,249 | 0 | 92.2% |
-| Reader | 256 | 7,630 (48%) | 96.9% |
+| Reader | 256 | 7,634 (48%) | 96.9% |
 
 412 positives never changed colour enough to see. The fixed cut calls all 412 negative. The reader calls 222 of them negative and holds the other 190. No colour reader gets them right. The fixed cut's other losses are mostly the orange middle: it calls 639 of 917 orange positives negative, where the reader holds 835 and gets none wrong. The reader's other 34 errors are negatives turned orange by an acidic extract.
 
-In the sweeps, light colour barely moves the fixed cut. A pH shift shared by the whole run breaks it: at −0.3 it makes 87 wrong calls per 320 samples against 26 with no shift, while the reader stays at 7. Exposure is where the reader holds most. At 0 stops and below it holds 40 of 320 samples. From +0.5 stops the camera clips the paper, so it holds every sample and asks for a retake with less light. At +2 stops the finder also misses 93 of 400 tubes.
+In the sweeps, light colour barely moves the fixed cut. A pH shift shared by the whole run breaks it: at −0.3 it makes 87 wrong calls per 320 samples against 26 with no shift, while the reader stays at 7. Exposure is where the reader holds most. At 0 stops and below it holds 41 of 320 samples. From +0.5 stops the camera clips the paper, so it holds every sample and asks for a retake with less light. At +2 stops the finder also misses 93 of 400 tubes.
 
 ### Public photos (`npm run eval:real`, `data/real-eval.json`)
 

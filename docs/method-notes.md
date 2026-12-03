@@ -97,12 +97,14 @@ Then each sample, in this order. The first that applies holds it:
 | Too pale | colour strength (Lab chroma) under 30% of the controls' mean (`QC.minChromaShare`) | "Too pale to read against the controls." |
 | Between the cutoffs | score between 20% and 80% | "Between the controls (NN%). Read by eye." |
 | The photo's light leaves doubt | the range crosses a cutoff | "This photo can't pin its colour down closer than NN% to NN% like the positive control. Read by eye." |
+| Light added on top (experimental, this branch only, a tube the rows above would call) | an even layer of light over the line between the controls of 0.12 of the paper's white or more (`addedLight`, `QC.maxAddedLight`) | "Light on this tube (a flash, lamp or window) may change its colour. Read by eye." |
 
 Warnings that let the run be read:
 
 - A control with under 25 clear pixels: "A control has very few clear pixels, so the scale itself is uncertain."
 - A sample more than 15% past the positive control (`s` over 1.15, `QC.weakControlS`): "The positive control is weaker than N samples. Check it before trusting the run."
 - Samples held only for the light: a note asking for a retake in even light, not too bright, with paper in view around each tube.
+- Samples held for light added on top (experimental): a note asking for a retake with the flash off and no lamp or window shining on the tubes.
 - With several positive controls, one less than halfway from the mean negative control hue to the strongest positive control hue: "One positive control barely changed colour." Not reachable in the app.
 
 ## 8. The spray rule
@@ -119,7 +121,7 @@ Another PathoBox test, or a Sclerotinia run with fewer than 8 samples, gets no s
 
 - The runs are drawn pixel by pixel by `src/lib/synth.ts`: a positive control, a negative control and 8 samples on white paper, from a model of phenol red's pink and yellow forms. Fill height, glare, bubbles, paper tint, shade, noise, the light's colour (2,700 to 6,500 K) and exposure (−1 to +1 stop) vary run to run, and so does a pH shift that moves the whole run, controls included, up to 0.2 of the way toward pink or yellow. 40% of samples are truly positive. Of the positives, 79% turn yellow, 14.5% orange, and the rest never change enough to see. 8% of negatives turn orange from an acidic extract. Half the runs are typical and a tenth each are one of five hard cases: a weak positive control, an acidic extract, glare, a bubble, low volume (`setup` in `data/eval.json`). These are assumptions, not measurements.
 - The curve was fit by logistic regression on `s` (`fitLogistic`, `src/lib/evaluate.ts`) over 600 training runs, seeds 1 to 600. Of their 4,800 samples, it used the 2,792 that the checks in section 7 let through (the `fit` line `npm run eval` prints).
-- It was scored on 2,000 other runs, seeds 100001 to 102000, 16,000 samples. The reader got 256 wrong and held 7,630 (48%). Of the samples it called, 96.9% were right. A single fixed cut on the camera's hue (23.5°, `params.cut`), the best one for the training runs, got 1,249 wrong.
+- It was scored on 2,000 other runs, seeds 100001 to 102000, 16,000 samples. The reader got 256 wrong and held 7,634 (48%). Of the samples it called, 96.9% were right. A single fixed cut on the camera's hue (23.5°, `params.cut`), the best one for the training runs, got 1,249 wrong.
 - The check thresholds in sections 3 and 7 were set by hand and checked on the synthetic runs and the public SARS-CoV-2 photos (`npm run eval:real`).
 - The eval reads the drawn image directly. The app's own photo path (the shrink, the saved JPEG, the grower's taps) is covered by `scripts/lamp-sweep.ts` on synthetic runs and `scripts/check-app-path.ts` on real photos. The lamp sweep's photos are at reading size, so the shrink leaves them as they are.
 
