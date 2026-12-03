@@ -1,6 +1,6 @@
 # Method notes: how the tube reader makes a call
 
-These notes are for a scientist who wants to know why the reader calls a tube as it does, and for a developer who has to change it. They describe reader version 2 (`READER_VERSION` in `src/app/run.ts`), the reader in the field app at `/app.html`. Every number below is quoted from the file named beside it. The sweep commands below use `','` for an empty list, which works in Bash and in Windows PowerShell. If you change one of those numbers, or the model in `data/eval.json`, bump `READER_VERSION`: every saved run records it.
+These notes are for a scientist who wants to know why the reader calls a tube as it does, and for a developer who has to change it. They describe reader version 3 (`READER_VERSION` in `src/app/run.ts`), the reader in the field app at `/app.html`. Every number below is quoted from the file named beside it. The sweep commands below use `','` for an empty list, which works in Bash and in Windows PowerShell. If you change one of those numbers, or the model in `data/eval.json`, bump `READER_VERSION`: every saved run records it.
 
 ## In short
 

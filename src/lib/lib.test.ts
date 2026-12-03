@@ -173,6 +173,29 @@ describe('added light', () => {
       for (const [hue, call] of [[88, 'pos'], [12, 'neg']] as const) expect(['held', call]).toContain(read([lit(hue, colour(hue > 50 ? 0.9 : 0.1, g))]).tubes[2].call)
   })
 
+  it('reads a run whose controls have no number for a hue or a colour as it would without the check', () => {
+    const off = (feats: Features[]) => {
+      const keep = QC.maxAddedLight
+      QC.maxAddedLight = Infinity
+      try {
+        return readCalibrated(feats, roles(2), model, band)
+      } finally {
+        QC.maxAddedLight = keep
+      }
+    }
+    const samples = [lit(88, colour(0.9, 0.3)), lit(12, colour(0.1, 0))]
+    const runs = [
+      [{ ...lit(90, srgb(PC)), labHue: NaN }, lit(10, srgb(NC))], // no hue for the positive control
+      [lit(90, srgb(PC)), { ...lit(10, srgb(NC)), labHue: NaN }], // nor for the negative control
+      [lit(90, [NaN, NaN, NaN]), lit(10, srgb(NC))], // no colour for the positive control
+      [lit(90, srgb(PC)), lit(10, [NaN, 0.5, NaN])], // nor for the negative control
+    ]
+    for (const controls of runs) expect(readCalibrated([...controls, ...samples], roles(2), model, band)).toEqual(off([...controls, ...samples]))
+    // With no hue for a control nothing is called; with no colour the check can't measure, so calls stand.
+    expect(readCalibrated([...runs[0], ...samples], roles(2), model, band).tubes.slice(2).map((t) => t.call)).toEqual(['held', 'held'])
+    expect(readCalibrated([...runs[2], ...samples], roles(2), model, band).tubes.slice(2).map((t) => t.call)).toEqual(['pos', 'neg'])
+  })
+
   it('holds no tube of synthetic runs in even light, and holds a positive with blue light on its liquid', { timeout: 30_000 }, () => {
     // Blue light: daylight from a flash or a window in a photo white-balanced for a 3000 K room.
     const blue = norm(lightCast(5500).map((v, i) => v / lightCast(3000)[i]) as RGB)

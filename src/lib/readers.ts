@@ -189,8 +189,8 @@ export function readCalibrated(feats: (Features | null)[], roles: Role[], model:
   const areas = feats.flatMap((f) => (f?.area ? [f.area] : []))
   const maxArea = areas.length >= 3 ? QC.maxAreaShare * median(areas) : Infinity
   // The line a sample's colour is checked against for added light: the positive control the scale uses and
-  // the negative controls' mean.
-  const pcColour = pcs[pcHues.indexOf(hPc)].corrected
+  // the negative controls' mean. A hue that isn't a number matches none; no sample is called then anyway.
+  const pcColour = (pcs.find((f) => f.labHue === hPc) ?? pcs[0]).corrected
   const ncColour = [0, 1, 2].map((k) => mean(ncs.map((f) => f.corrected[k]))) as RGB
   let lightHeld = 0
   let litHeld = 0
