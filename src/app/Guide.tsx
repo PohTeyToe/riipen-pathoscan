@@ -3,9 +3,10 @@ import { assays } from './assays'
 import type { Step } from './assays/assay'
 import { Photo } from './Photo'
 import { Result } from './Result'
-import { currentStep, type Run } from './run'
-import { getRun, NewerRun, setStepDone, startTimer } from './store'
-import { clock, remainingMs, sessionClock, type SessionClock } from './timer'
+import { onStartTap, ring, useAlarm } from './alarm'
+import { currentStep, withStep, type Run } from './run'
+import { getRun, NewerRun, setStepDone, startTimer, stopAlarm } from './store'
+import { clock, remainingMs, RING_LATE_MS, ringsAt, sessionClock, type SessionClock } from './timer'
 import { Action, Bar } from './ui'
 import { useOnVisible } from './visible'
 
@@ -26,6 +27,20 @@ export function Guide({ id }: { id: string }) {
   )
 
   const assay = run && assays[run.assay]
+  // Every timer of the run rings at zero on whatever screen of the run is up: the 20-minute warm-up runs on
+  // while the grower does the next steps. A timer rings until the grower stops it, then never again.
+  const timers = (run && assay?.steps.filter((s) => s.timerMin !== undefined && run.steps[s.id]?.timerStartedAt !== undefined)) || []
+  const end = (s: Step) => run!.steps[s.id]!.timerStartedAt! + s.timerMin! * 60_000
+  const [ringing, setRinging] = useState<Step>()
+  // Until each can no longer start to ring, the guide keeps time, the screen on and the sound ready.
+  const waiting = timers.filter((s) => !run!.steps[s.id]!.alarmStopped && end(s) + RING_LATE_MS > time.now())
+  const now = useNow(time, waiting.length > 0, Math.min(...waiting.map(end)))
+  const due = !ringing && timers.find((s) => ringsAt(run!.steps[s.id]!.timerStartedAt, s.timerMin!, now, run!.steps[s.id]!.alarmStopped))
+  if (due) setRinging(due)
+  useEffect(() => {
+    if (ringing) return ring(ringing.title)
+  }, [ringing])
+  const alarm = useAlarm(waiting.length > 0 || !!ringing)
   // Each screen opens at its top. Left where the last one was scrolled to, a result opened from a tall photo
   // started halfway down, its headline out of view and its last tubes under the actions.
   const screen = run && assay && (run.read ? 'result' : currentStep(run, assay))
@@ -63,41 +78,69 @@ export function Guide({ id }: { id: string }) {
       </Action>
     )
   const error = failed && <p className="alert">Couldn't save. Try again.</p>
-
-  if (run.read) return <Result run={run} assay={assay} act={act} error={error} />
-  if (i === -1) return <Photo key={run.photoKey} run={run} assay={assay} act={act} back={back} error={error} />
+  // Stopped at once on screen; stored so a reload, another screen or another tab never rings it again.
+  const stop = (step: Step) => {
+    setRinging(undefined)
+    setRun(withStep(run, step.id, { alarmStopped: true }))
+    void act(() => stopAlarm(run, step.id))
+  }
   const step = assay.steps[i]
 
   return (
-    <div className="screen guide">
-      <Bar field={run.field} step={`Step ${i + 1} of ${assay.steps.length}`} />
-      <StepView
-        key={step.id}
-        step={step}
-        startedAt={run.steps[step.id]?.timerStartedAt}
-        time={time}
-        onStart={() => act(() => startTimer(run, step.id, time.now()))}
-        onDone={() => act(() => setStepDone(run, step.id, true))}
-        back={back()}
-        error={error}
-      />
-    </div>
+    <>
+      {run.read ? (
+        <Result run={run} assay={assay} act={act} error={error} />
+      ) : i === -1 ? (
+        <Photo key={run.photoKey} run={run} assay={assay} act={act} back={back} error={error} />
+      ) : (
+        <div className="screen guide">
+          <Bar field={run.field} step={`Step ${i + 1} of ${assay.steps.length}`} />
+          <StepView
+            key={step.id}
+            step={step}
+            startedAt={run.steps[step.id]?.timerStartedAt}
+            now={now}
+            alarm={alarm}
+            onStart={() => (onStartTap(), act(() => startTimer(run, step.id, time.now())))}
+            onDone={() => act(() => setStepDone(run, step.id, true))}
+            back={back()}
+            error={error}
+          />
+        </div>
+      )}
+      {ringing && <Alarm step={ringing} onStop={() => stop(ringing)} />}
+    </>
+  )
+}
+
+/** A timer's alarm, over whatever screen of the run is up. A tap anywhere on it stops it. */
+function Alarm({ step, onStop }: { step: Step; onStop: () => void }) {
+  return (
+    <button type="button" className="alarm" autoFocus onClick={onStop}>
+      <span className="up">Time's up</span>
+      <span className="what">{step.title}</span>
+      <span className="btn">Stop alarm</span>
+    </button>
   )
 }
 
 interface StepProps {
   step: Step
   startedAt?: number
-  time: SessionClock
+  now: number
+  alarm: { sound: boolean; awake: boolean }
   onStart: () => void
   onDone: () => void
   back: ReactNode
   error: ReactNode
 }
 
-/** One step. A timed step starts with Start timer; after that, and on every other step, the one action is Done. */
-function StepView({ step, startedAt, time, onStart, onDone, back, error }: StepProps) {
-  const now = useNow(time, step.timerMin !== undefined && startedAt !== undefined)
+/**
+ * One step. A timed step starts with Start timer; after that, and on every other step, the one action is Done.
+ * Under a timer that hasn't run out, what the grower does so it rings: keep the app open, or, where it can't play
+ * until a tap (after a reload), tap; where the app can't keep the phone from locking, set the phone's alarm too.
+ */
+function StepView({ step, startedAt, now, alarm, onStart, onDone, back, error }: StepProps) {
   const left = step.timerMin === undefined ? 0 : startedAt === undefined ? step.timerMin * 60_000 : remainingMs(startedAt, step.timerMin, now)
   const [body, setBody] = useState<HTMLElement | null>(null)
   const scrolls = useOverflows(body)
@@ -116,7 +159,11 @@ function StepView({ step, startedAt, time, onStart, onDone, back, error }: StepP
             <p className={left === 0 ? 'timer up' : 'timer'} role="timer">
               {left === 0 ? "Time's up" : clock(left)}
             </p>
-            <p className="note">Set your phone's alarm too.</p>
+            {left > 0 && (
+              <p className="note">
+                {!alarm.awake ? "Set your phone's alarm too." : startedAt !== undefined && !alarm.sound ? 'Tap the screen so it can ring.' : 'Keep the app open. It rings at 0:00.'}
+              </p>
+            )}
           </>
         )}
         {error}
@@ -151,8 +198,11 @@ function useOverflows(el: HTMLElement | null) {
   return overflows
 }
 
-/** The session clock's time, refreshed every second while `ticking`. */
-function useNow(time: SessionClock, ticking: boolean) {
+/**
+ * The session clock's time, refreshed every second while `ticking`, and at `next` too: a page out of view gets
+ * its repeating timers once a minute at most, but a single one on time.
+ */
+function useNow(time: SessionClock, ticking: boolean, next: number) {
   const [now, setNow] = useState(time.now)
   useEffect(() => {
     if (!ticking) return
@@ -160,5 +210,11 @@ function useNow(time: SessionClock, ticking: boolean) {
     const t = setInterval(() => setNow(time.now()), 1000)
     return () => clearInterval(t)
   }, [time, ticking])
+  useEffect(() => {
+    const wait = next - time.now()
+    if (!ticking || !(wait > 0) || wait === Infinity) return
+    const t = setTimeout(() => setNow(time.now()), wait)
+    return () => clearTimeout(t)
+  }, [time, ticking, next])
   return now
 }

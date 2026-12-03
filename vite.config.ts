@@ -60,6 +60,8 @@ export default defineConfig({
         navigateFallback: '/app.html',
         navigateFallbackAllowlist: [/^\/app\.html/],
         cleanupOutdatedCaches: true,
+        // A tap on a timer's notification opens the app (src/app/alarm.ts).
+        importScripts: ['/sw-notify.js'],
       },
     }),
   ],

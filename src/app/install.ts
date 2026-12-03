@@ -17,7 +17,8 @@ addEventListener('beforeinstallprompt', (e) => {
 addEventListener('appinstalled', () => changed(null))
 
 const standalone = () => matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true
-const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+/** An iPhone or iPad, Safari or an app installed from it. */
+export const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
 
 /** What to offer: a button (Android, desktop Chrome), a line of how-to (iOS), or nothing (installed, or no way to install). */
 export function useInstall(): { prompt: () => void } | 'ios' | null {
