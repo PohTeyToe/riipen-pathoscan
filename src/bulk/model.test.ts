@@ -100,9 +100,9 @@ describe('a results CSV', () => {
   it('refuses the whole file, with the line, when a quote is never closed or sits inside a field, so no later line is lost unsaid', () => {
     // An open quote in a note would swallow every line after it.
     const open = readResults('File,Tube,Result,Notes\na.png,1,Positive,"left open\nb.png,2,Negative,\nc.png,3,Positive,\n', 'ours.csv')
-    expect(open).toEqual({ error: expect.stringMatching(/^ours\.csv isn't loaded: line 2 /) })
-    expect(readResults('File,Tube,Result\na.png,1,Positive\nb.png,2,Nega"tive\n', 'ours.csv')).toEqual({ error: expect.stringMatching(/^ours\.csv isn't loaded: line 3 /) })
-    expect(readResults('File,Tube,Result\n"a.png"x,1,Positive\n', 'ours.csv')).toEqual({ error: expect.stringMatching(/^ours\.csv isn't loaded: line 2 /) })
+    expect(open).toEqual({ error: expect.stringMatching(/^ours\.csv, line 2, /) })
+    expect(readResults('File,Tube,Result\na.png,1,Positive\nb.png,2,Nega"tive\n', 'ours.csv')).toEqual({ error: expect.stringMatching(/^ours\.csv, line 3, /) })
+    expect(readResults('File,Tube,Result\n"a.png"x,1,Positive\n', 'ours.csv')).toEqual({ error: expect.stringMatching(/^ours\.csv, line 2, /) })
   })
 
   it("refuses a table downloaded from this page: its names are guarded against formulas, so a result in it could land on another photo", () => {
@@ -313,21 +313,6 @@ describe('"same layout as the last photo"', () => {
     expect('order' in got && got.order.map((j) => found[j])).toEqual(moved)
   })
 
-  it('gives nothing for a different count of rings, or tubes that sit differently', () => {
-    expect(sameLayout(last, last.slice(0, 9))).toEqual({ why: 'this photo has 9 rings and the last one had 10.' })
-    const one = last.map((r, i) => (i === 4 ? disc(r.cx + 30, r.cy + 60) : r))
-    expect(sameLayout(last, one)).toEqual({ why: 'the tubes sit differently from the last photo.' })
-    const row = last.map((_, i) => disc(100 + i * 60, 100))
-    expect(sameLayout(last, row)).toEqual({ why: 'the tubes sit differently from the last photo.' })
-  })
-
-  it('gives nothing where a tube is about as near to two places of the last layout', () => {
-    const row = Array.from({ length: 10 }, (_, i) => disc(100 + i * 60, 100))
-    // Tubes 5 and 6 each halfway to the next place along.
-    const slid = row.map((r, i) => (i === 4 || i === 5 ? disc(r.cx + 30, 100) : r))
-    expect(sameLayout(row, slid)).toEqual({ why: 'the tubes sit differently from the last photo.' })
-  })
-
   it('places each tube by the tip of its liquid, so a tube filled less, its liquid lower, is still in its place', () => {
     const row = Array.from({ length: 10 }, (_, i) => disc(100 + i * 60, 100))
     // Every third tube a third full: its liquid's box starts far lower, and ends where the others do.
@@ -373,6 +358,9 @@ describe('samples filled in from the last photo once + and − are clicked', () 
     expect(fillFrom(last, grid, 0, 1)).toEqual({ why: 'the tubes sit differently from the last photo.' })
     const slid = row(10).map((r, i) => (i === 4 || i === 5 ? disc(r.cx + 30, 100) : r))
     expect(fillFrom(last, slid, 0, 1)).toEqual({ why: 'the tubes sit differently from the last photo.' })
+    // One tube moved off its place.
+    const one = row(10).map((r, i) => (i === 4 ? disc(r.cx + 30, r.cy + 60) : r))
+    expect(fillFrom(last, one, 0, 1)).toEqual({ why: 'the tubes sit differently from the last photo.' })
   })
 
   it("a rack turned round, its yellow and pink samples where the controls were, is read the right way round", () => {

@@ -315,13 +315,12 @@ const FATES: Fate[] = ['conflict', 'no-photo', 'no-tube', 'unreadable', 'by-name
 
 /**
  * The import report: every line of every results file loaded, counted by what became of it, the first few of
- * each kind shown with their line numbers, and all of them in the download. Printed, it lists every line that
- * wasn't used. Nothing is left out unsaid.
+ * each kind shown with their line numbers, and all of them in the download. Printed, it shows every line but
+ * those compared, as the page has no download. Nothing is left out unsaid.
  */
 function Report({ lines, files }: { lines: Line[]; files: string[] }) {
   const of = (f: Fate) => lines.filter((l) => l.fate === f)
   const at = (l: Line) => `${files.length > 1 ? `${l.from} ` : ''}line ${l.line}`
-  const unused = FATES.filter((f) => f !== 'compared' && f !== 'by-name').flatMap(of)
   return (
     <div className="report" role="status" aria-label="Import report">
       <h3>
@@ -339,44 +338,18 @@ function Report({ lines, files }: { lines: Line[]; files: string[] }) {
               </strong>
               {f !== 'compared' && (
                 <ul>
-                  {some.slice(0, 4).map((l) => (
+                  {some.map((l) => (
                     <li key={`${l.from}|${l.line}`}>
                       {at(l)}: {[l.file, l.tube, l.result].filter(Boolean).join(', ')}. {l.why}
                     </li>
                   ))}
-                  {some.length > 4 && <li>and {plural(some.length - 4, 'more line')}, in the report's download.</li>}
+                  {some.length > 4 && <li className="more noprint">and {plural(some.length - 4, 'more line')}, in the report's download.</li>}
                 </ul>
               )}
             </li>
           )
         })}
       </ul>
-      {unused.length > 0 && (
-        <table className="unused">
-          <caption>Every line not used</caption>
-          <thead>
-            <tr>
-              {['Line', 'File', 'Tube', 'Result', 'What happened', 'Why'].map((h) => (
-                <th key={h} scope="col">
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {unused.map((l) => (
-              <tr key={`${l.from}|${l.line}`}>
-                <td>{at(l)}</td>
-                <td>{l.file}</td>
-                <td>{l.tube}</td>
-                <td>{l.result}</td>
-                <td>{FATE_WORD[l.fate]}</td>
-                <td>{l.why}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
       <button type="button" className="noprint" onClick={() => download(`pathoscan-import-report-${today()}.csv`, reportCsv(lines))}>
         Download the import report (CSV)
       </button>

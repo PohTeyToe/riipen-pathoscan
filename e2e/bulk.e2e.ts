@@ -308,7 +308,7 @@ test('photos dropped on the page are labelled, their samples filled in from the 
   await results.setInputFiles({ name: 'readings.csv', mimeType: 'text/csv', buffer: Buffer.from(text) })
   await expect(page.getByRole('alert')).toHaveText(/^Not loaded: readings\.csv is a table downloaded from this page \(it has a "Reader call" column\)\./)
   await results.setInputFiles({ name: 'broken.csv', mimeType: 'text/csv', buffer: Buffer.from('File,Tube,Result,Notes\nIMG_1.png,1,Negative,"left open\nIMG_1.png,2,Positive,\n') })
-  await expect(page.getByRole('alert')).toHaveText(/^Not loaded: broken\.csv isn't loaded: line 2 has a quote that is never closed\./)
+  await expect(page.getByRole('alert')).toHaveText(/^Not loaded: broken\.csv, line 2, has a quote that is never closed\./)
   await expect(report.getByRole('heading')).toHaveText('Your results: 11 lines loaded from ours.csv')
   await expect(tally).toHaveText(['1', '1', '1', '1', '1'])
 
@@ -324,9 +324,9 @@ test('photos dropped on the page are labelled, their samples filled in from the 
   await expect(first.nth(2).locator('.printonly')).toHaveText('Positive')
   await expect(report.getByRole('heading')).toBeVisible()
   await expect(report.locator('> ul > li > strong').first()).toHaveText('Conflict, not used: 2')
-  const unused = report.locator('table.unused tbody tr')
+  const unused = report.locator('ul ul li')
   await expect(unused).toHaveCount(7) // the line by file name only is now replaced by the result picked
-  await expect(unused.first()).toBeVisible()
+  for (const li of await unused.all()) await expect(li).toBeVisible()
   await expect(unused.filter({ hasText: 'IMG_9.png' })).toContainText('No photo here has this name.')
   await page.emulateMedia({ media: 'screen' })
 

@@ -300,7 +300,7 @@ export function readResults(text: string, name: string): Import | { error: strin
 }
 
 const unreadable = (name: string, bad: { line: number; why: string }) =>
-  `${name} isn't loaded: line ${bad.line} ${bad.why}. A field with a quote or a comma in it must be in quotes, its own quotes doubled (""). Fix that line and load the file again; nothing from it was used.`
+  `${name}, line ${bad.line}, ${bad.why}. A field with a quote or a comma in it must be in quotes, its own quotes doubled (""). Fix that line and load the file again; nothing from it was used.`
 
 /** File name endings a browser may open as a photo. */
 export const PHOTO_EXT = /\.(jpe?g|png|webp|gif|bmp|tiff?|heic|heif|avif)$/i
