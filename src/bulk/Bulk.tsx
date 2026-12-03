@@ -45,6 +45,25 @@ function where(item: Item, inHand: ReadonlySet<string>) {
   return statusLine(item)
 }
 
+/** The page when it won't start, or has stopped: why, and once stopped the one thing to do. */
+export function Stopped({ why, reload }: { why: string; reload?: boolean }) {
+  return (
+    <main className="bulk stopped">
+      <h1>
+        <span className="brand">PathoScan</span> Bulk reader
+      </h1>
+      <p className="alert" role="alert">
+        {why}
+      </p>
+      {reload && (
+        <button type="button" className="primary" onClick={() => location.reload()}>
+          Reload the page
+        </button>
+      )}
+    </main>
+  )
+}
+
 export function Bulk({ batch }: { batch: Batch }) {
   const state = useSyncExternalStore(batch.subscribe, batch.get)
   const { items, inHand } = state
@@ -110,6 +129,8 @@ export function Bulk({ batch }: { batch: Batch }) {
   useEffect(() => {
     if (cur) document.getElementById(`q-${cur.seq}`)?.scrollIntoView({ block: 'nearest' })
   }, [cur])
+
+  if (state.stopped) return <Stopped why={state.stopped} reload />
 
   const folder = commonFolder(items.map((i) => i.path))
   const count = (...s: Item['status'][]) => items.filter((i) => s.includes(i.status)).length
@@ -187,14 +208,6 @@ export function Bulk({ batch }: { batch: Batch }) {
             OK
           </button>
         </p>
-      )}
-      {state.failed && (
-        <div className="alert save-failed" role="alert">
-          <p>{state.failed}</p>
-          <button type="button" onClick={() => batch.retry()}>
-            Try again
-          </button>
-        </div>
       )}
       {lost.length > 0 && (
         <p className="alert lost">

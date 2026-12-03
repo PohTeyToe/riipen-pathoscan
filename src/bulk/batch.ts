@@ -4,8 +4,8 @@
 //
 // Saving has one rule. One tab works on the batch at a time (start.ts holds a lock for the page's life). In that
 // tab every change goes through one queue, one at a time, each in one IndexedDB transaction, and the page shows a
-// change only once its transaction has committed. A write that fails changes nothing on screen, says what wasn't
-// saved and why, and stops the work in the background until Try again.
+// change only once its transaction has committed. A write that fails, or the lock lost, stops the batch for good:
+// it takes no more changes and says why, and a reload shows what is stored.
 
 import type { Region } from '../lib/find'
 import type { RunRead } from '../lib/readers'
@@ -68,12 +68,15 @@ export class Db {
     return p && new Blob([p.bytes], { type: p.type })
   }
 
-  /** The writes, all in one transaction: done once it commits, or failed with why. */
+  /** The writes, all in one transaction: done once it commits, or failed with the browser's reason. */
   write(ops: Op[]): Promise<void> {
     return new Promise((ok, fail) => {
       const t = this.db.transaction(STORES, 'readwrite')
+      // A request's error reaches the transaction before the transaction has its own: keep the first.
+      let why: DOMException | null = null
+      t.onerror = (e) => (why ??= (e.target as IDBRequest).error)
       t.oncomplete = () => ok()
-      t.onabort = t.onerror = () => fail(t.error ?? new Error('The browser stopped the write.'))
+      t.onabort = () => fail(t.error ?? why ?? new Error('The browser stopped the write.'))
       try {
         for (const op of ops)
           if ('put' in op) t.objectStore(op.put).put(op.value, op.key)
@@ -99,8 +102,8 @@ export interface State {
   busy?: string
   /** Photos added this session whose files are still in hand: only these can be opened. */
   inHand: ReadonlySet<string>
-  /** The last write that failed, in words: what wasn't saved, why, and what to do. Work stops until Try again. */
-  failed?: string
+  /** Why the batch has stopped for good, in words: a write failed or the lock was lost. Nothing more is saved. */
+  stopped?: string
 }
 
 const OPEN_FAILED = "Couldn't open this photo. It may not be a photo this browser can show."
@@ -114,13 +117,10 @@ export const said = (e: unknown) => {
   return `(The browser said: ${message ? `${name}: ${message}` : name}.)`
 }
 
-/** A failed write or read of storage in words: what went wrong (`lead`), what to do, and the browser's own reason. */
-export function failure(lead: string, e: unknown) {
-  const todo =
-    e instanceof DOMException && e.name === 'QuotaExceededError'
-      ? "This browser has no more room for the page's storage. Free some space on this computer's disk, or download the table and start over with fewer photos, then press Try again."
-      : 'Press Try again. If it fails again, download the table, then reload the page to see what is saved.'
-  return `${lead} ${todo} ${said(e)}`
+/** Why the page stopped: what happened, the browser's own reason, and the one thing to do. */
+export function stopped(lead: string, e: unknown) {
+  const room = e instanceof DOMException && e.name === 'QuotaExceededError' ? " This browser has no more room for the page's storage: free some space on this computer's disk first." : ''
+  return `${lead}${room} Reload the page to see what is saved. ${said(e)}`
 }
 
 /** The page's build: what read a photo is saved with it. */
@@ -130,7 +130,7 @@ export class Batch {
   private state: State = { items: [], imports: [], typed: {}, running: true, inHand: new Set() }
   private listeners = new Set<() => void>()
   private files = new Map<string, File>()
-  private stop?: AbortController
+  private abort?: AbortController
   private looping = false
   private seq = 0
   private queue: Promise<unknown> = Promise.resolve()
@@ -157,16 +157,17 @@ export class Batch {
   /**
    * One change, in its turn after every change before it: `plan` sees the state as it is then and gives the
    * writes, and what to show once they have committed (`then`, which reads the state afresh). A plan of
-   * undefined changes nothing. Gives what `then` gave, or undefined if the write failed (the page says so).
+   * undefined changes nothing. Gives what `then` gave, or undefined if the batch has stopped or the write
+   * failed, which stops it.
    */
   private change<T>(what: string, plan: () => { ops: Op[]; then: () => T } | undefined): Promise<T | undefined> {
     const run = this.queue.then(async () => {
-      const p = plan()
+      const p = this.state.stopped ? undefined : plan()
       if (!p) return undefined
       try {
         if (p.ops.length) await this.db.write(p.ops)
       } catch (e) {
-        this.set({ failed: failure(`Couldn't save ${what}: it isn't kept, and the page shows things as they were before.`, e) })
+        this.halt(stopped(`Couldn't save ${what}, so the page has stopped: nothing more is saved until it is reloaded.`, e))
         return undefined
       }
       return p.then()
@@ -269,7 +270,7 @@ export class Batch {
     try {
       jpeg = await this.db.photo(id)
     } catch (e) {
-      this.set({ failed: failure(`Couldn't read the kept copy of ${this.item(id)?.path} from the browser's storage.`, e) })
+      this.halt(stopped(`Couldn't read the kept copy of ${this.item(id)?.path} from the browser's storage, so the page has stopped.`, e))
       return undefined
     }
     if (!jpeg && this.item(id)?.found) await this.lose([id])
@@ -305,7 +306,7 @@ export class Batch {
    */
   pause() {
     this.set({ running: false })
-    if (this.item(this.state.busy ?? '')?.status === 'waiting') this.stop?.abort()
+    if (this.item(this.state.busy ?? '')?.status === 'waiting') this.abort?.abort()
   }
 
   go() {
@@ -313,15 +314,16 @@ export class Batch {
     void this.loop()
   }
 
-  /** After a failed write: the message goes, and the work in the background starts again. */
-  retry() {
-    this.set({ failed: undefined })
-    void this.loop()
+  /** Stops the batch for good, saying why: no more changes, and the work in the background ends. */
+  halt(why: string) {
+    if (this.state.stopped) return
+    this.set({ stopped: why })
+    this.abort?.abort()
   }
 
   /** Removes every photo, reading and result. */
   async clear() {
-    this.stop?.abort()
+    this.abort?.abort()
     await this.change('the removal of every photo', () => ({
       ops: STORES.map((s) => ({ clear: s })),
       then: () => {
@@ -333,17 +335,17 @@ export class Batch {
 
   /**
    * One photo at a time: labelled photos are read first, so the table fills as they are labelled; then the next
-   * photo is opened. Stops at a failed write.
+   * photo is opened. Ends when the batch stops.
    */
   private async loop() {
     if (this.looping) return
     this.looping = true
     try {
       for (;;) {
-        const { items, running, failed } = this.state
-        const next = failed ? undefined : (items.find((i) => i.status === 'reading') ?? (running ? items.find((i) => i.status === 'waiting' && this.files.has(i.id)) : undefined))
+        const { items, running, stopped } = this.state
+        const next = stopped ? undefined : (items.find((i) => i.status === 'reading') ?? (running ? items.find((i) => i.status === 'waiting' && this.files.has(i.id)) : undefined))
         if (!next) break
-        const stop = (this.stop = new AbortController())
+        const stop = (this.abort = new AbortController())
         this.set({ busy: next.id })
         if (next.status === 'reading') await this.read(next, stop.signal)
         else await this.prepare(next, stop.signal)

@@ -142,25 +142,12 @@ kbd {
   accent-color: var(--ultra);
 }
 .added,
-.lost,
-.save-failed {
+.lost {
   padding: 8px 24px;
   border-bottom: 1px solid var(--rule);
 }
-.save-failed {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  border-bottom: 3px solid var(--alert);
-}
-.save-failed p {
-  max-width: 72rem;
-}
-.save-failed button {
-  flex: none;
-}
 
-/* The page won't start: why, and nothing else. */
+/* The page won't start, or has stopped: why, and at most a reload. */
 .bulk.stopped {
   gap: 16px;
   max-width: 44rem;
@@ -169,6 +156,9 @@ kbd {
 }
 .bulk.stopped p {
   font-size: 1.125rem;
+}
+.bulk.stopped button {
+  align-self: flex-start;
 }
 .added {
   font-weight: 600;

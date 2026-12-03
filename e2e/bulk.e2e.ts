@@ -462,13 +462,28 @@ test('a second tab says the page is open elsewhere and does nothing; a browser w
   await other.reload()
   await expect(other.locator('.queue .name')).toHaveText(['IMG_1.png'])
 
+  // A tab that takes the lock by force (and lets it go) stops this one, which then saves nothing; a reload
+  // of the other then works on what is stored.
+  const thief = await context.newPage()
+  await thief.goto('/bulk.html')
+  await expect(thief.getByRole('alert')).toHaveText(/^The bulk reader is already open in another tab/)
+  await thief.evaluate(() => navigator.locks.request('pathoscan-bulk', { steal: true }, () => {}))
+  const stopped = other.getByRole('alert')
+  await expect(stopped).toHaveText(/^Another tab took over the bulk reader\. This page has stopped, so nothing more is saved from it\./)
+  await expect(stopped).toContainText('(The browser said: AbortError')
+  await expect(other.getByRole('button')).toHaveText(['Reload the page'])
+  await thief.reload()
+  await expect(thief.locator('.queue .name')).toHaveText(['IMG_1.png'])
+  await other.getByRole('button', { name: 'Reload the page' }).click()
+  await expect(other.getByRole('alert')).toHaveText(/^The bulk reader is already open in another tab/)
+
   const old = await context.newPage()
   await old.addInitScript(() => Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined }))
   await old.goto('/bulk.html')
   await expect(old.getByRole('alert')).toHaveText(/^This browser can't make sure only one tab works on the bulk reader at a time/)
 })
 
-test("a write the browser refuses shows what wasn't saved and why, keeps nothing on screen that isn't saved, and Try again goes on", async ({ page }) => {
+test("a write the browser refuses stops the page: it says what wasn't saved and why, takes nothing more, and a reload shows what is stored", async ({ page }) => {
   // Every write fails as a full disk would make it, while the test says so.
   await page.addInitScript(() => {
     const put = IDBObjectStore.prototype.put
@@ -478,30 +493,46 @@ test("a write the browser refuses shows what wasn't saved and why, keeps nothing
     }
   })
   const full = (on: boolean) => page.evaluate((on) => ((window as unknown as { full?: boolean }).full = on), on)
+  const stopped = page.getByRole('alert')
+  const reload = async () => {
+    await expect(page.getByRole('button')).toHaveText(['Reload the page'])
+    await page.getByRole('button', { name: 'Reload the page' }).click()
+    await expect(page.getByRole('button', { name: 'Reload the page' })).toHaveCount(0)
+  }
   await page.goto('/bulk.html')
-  const a = photo('IMG_1.png', 0)
+  const [a, b] = [photo('IMG_1.png', 0), photo('IMG_2.png', 1)]
   await page.locator('input[type=file][multiple]').first().setInputFiles([a])
   await onShow(page, a)
+
+  // Labels that can't be saved: the page stops, says so with the browser's reason, and offers only a reload.
   await full(true)
   await page.keyboard.press('Enter')
   await labelByHand(page, a)
-  const failed = page.locator('.save-failed')
-  await expect(failed).toContainText("Couldn't save the labels of IMG_1.png: it isn't kept, and the page shows things as they were before.")
-  await expect(failed).toContainText('(The browser said: QuotaExceededError: The quota has been exceeded.)')
-  await expect(page.locator('.queue li').first()).toContainText('To label')
-  // Loading results fails the same way, and shows no report.
-  await page.getByRole('button', { name: /^Readings/ }).click()
-  await page.locator('input[accept*=".csv"]').setInputFiles({ name: 'ours.csv', mimeType: 'text/csv', buffer: Buffer.from('File,Tube,Your result\nIMG_1.png,1,Positive\n') })
-  await expect(failed).toContainText("Couldn't save your results from ours.csv")
-  await expect(page.getByRole('status', { name: 'Import report' })).toHaveCount(0)
-
+  await expect(stopped).toContainText("Couldn't save the labels of IMG_1.png, so the page has stopped: nothing more is saved until it is reloaded.")
+  await expect(stopped).toContainText('(The browser said: QuotaExceededError: The quota has been exceeded.)')
+  // The browser would take writes again; the page still takes nothing, and a reload shows what is stored.
   await full(false)
-  await failed.getByRole('button', { name: 'Try again' }).click()
-  await expect(failed).toHaveCount(0)
-  await page.locator('input[accept*=".csv"]').setInputFiles({ name: 'ours.csv', mimeType: 'text/csv', buffer: Buffer.from('File,Tube,Your result\nIMG_1.png,1,Positive\n') })
-  await expect(page.getByRole('status', { name: 'Import report' })).toContainText('Photo not read: 1')
-  await page.reload()
+  await reload()
+  await expect(page.locator('.queue li')).toHaveCount(1)
   await expect(page.locator('.queue li').first()).toContainText('To label')
+
+  // Photos added that can't be saved: after a reload they aren't there, and can be added again.
+  await full(true)
+  await page.locator('input[type=file][multiple]').first().setInputFiles([b])
+  await expect(stopped).toContainText("Couldn't save the photos added, so the page has stopped")
+  await reload()
+  await expect(page.locator('.queue .name')).toHaveText(['IMG_1.png'])
+  await page.locator('input[type=file][multiple]').first().setInputFiles([b])
+  await expect(page.getByText('Added 1 photo.')).toBeVisible()
+  await expect(page.locator('.queue li').filter({ hasText: 'IMG_2.png' })).toContainText('To label')
+
+  // Results that can't be saved: after a reload there are none.
   await page.getByRole('button', { name: /^Readings/ }).click()
-  await expect(page.getByRole('status', { name: 'Import report' })).toContainText('Photo not read: 1')
+  await full(true)
+  await page.locator('input[accept*=".csv"]').setInputFiles({ name: 'ours.csv', mimeType: 'text/csv', buffer: Buffer.from('File,Tube,Result\nIMG_1.png,1,Positive\n') })
+  await expect(stopped).toContainText("Couldn't save your results from ours.csv, so the page has stopped")
+  await reload()
+  await page.getByRole('button', { name: /^Readings/ }).click()
+  await expect(page.getByRole('heading', { name: 'No photos read yet' })).toBeVisible()
+  await expect(page.getByRole('status', { name: 'Import report' })).toHaveCount(0)
 })

@@ -188,40 +188,44 @@ describe('the batch', () => {
 describe('saving, when the browser refuses a write', () => {
   const full = () => Promise.reject(new DOMException('The quota has been exceeded.', 'QuotaExceededError'))
 
-  it("shows nothing as saved that wasn't, says why and what to do, and a reload shows the same", async () => {
+  it("shows nothing as saved that wasn't, says what and why, and a reload shows the same", async () => {
     const { db, batch } = await fresh()
     const write = db.write
     db.write = full
     expect(await batch.addImport({ name: 'ours.csv', rows: [{ line: 2, file: 'a', tube: '1', result: 'pos' }], bad: [] })).toBeUndefined()
     expect(batch.get().imports).toEqual([])
-    expect(batch.get().failed).toMatch(/^Couldn't save your results from ours\.csv: it isn't kept.*no more room.*QuotaExceededError: The quota has been exceeded\./)
+    expect(batch.get().stopped).toBe(
+      "Couldn't save your results from ours.csv, so the page has stopped: nothing more is saved until it is reloaded. This browser has no more room for the page's storage: free some space on this computer's disk first. Reload the page to see what is saved. (The browser said: QuotaExceededError: The quota has been exceeded.)",
+    )
+    db.write = write
     expect(await batch.add([{ file: file('a'), path: 'a' }])).toBeUndefined()
     expect(batch.get().items).toEqual([])
-    db.write = write
     const reloaded = new Batch(db, fakeWork().work)
     await reloaded.load()
     expect(reloaded.get()).toMatchObject({ items: [], imports: [] })
   })
 
-  it('stops opening photos when one opened can\'t be saved, keeps its file, and opens it again on Try again', async () => {
+  it("stops opening photos when one opened can't be saved; after a reload it waits for its file, and opens when added again", async () => {
     const { db, batch, log, finish } = await fresh()
     await batch.add([{ file: file('a'), path: 'a' }, { file: file('b'), path: 'b' }])
     const write = db.write
     db.write = full
     await finish()
-    await vi.waitFor(() => expect(batch.get().failed).toMatch(/^Couldn't save a, opened/))
+    await vi.waitFor(() => expect(batch.get().stopped).toMatch(/^Couldn't save a, opened/))
     expect(statuses(batch)).toEqual(['a:waiting', 'b:waiting'])
-    expect(batch.get().busy).toBeUndefined()
+    await vi.waitFor(() => expect(batch.get().busy).toBeUndefined())
     expect(log).toEqual(['open a'])
     db.write = write
-    batch.retry()
-    await finish()
-    await soon(batch, ['a:label', 'b:waiting'])
-    expect(batch.get().failed).toBeUndefined()
-    expect(log).toEqual(['open a', 'open a', 'open b'])
+    const again = fakeWork()
+    const reloaded = new Batch(db, again.work)
+    await reloaded.load()
+    expect(reloaded.get().inHand.size).toBe(0)
+    expect(await reloaded.add([{ file: file('a'), path: 'a' }])).toEqual({ added: 0, again: 1, known: 0 })
+    await again.finish()
+    await soon(reloaded, ['a:label', 'b:waiting'])
   })
 
-  it("a reading that can't be saved stays to be read, and is read again on Try again", async () => {
+  it("a reading that can't be saved stops the batch; after a reload the photo is read again", async () => {
     const { db, batch, finish } = await fresh()
     await batch.add([{ file: file('a'), path: 'a' }])
     await finish()
@@ -230,12 +234,45 @@ describe('saving, when the browser refuses a write', () => {
     const write = db.write
     db.write = full
     await finish()
-    await vi.waitFor(() => expect(batch.get().failed).toMatch(/^Couldn't save the reading of a/))
+    await vi.waitFor(() => expect(batch.get().stopped).toMatch(/^Couldn't save the reading of a/))
     expect(statuses(batch)).toEqual(['a:reading'])
     db.write = write
-    batch.retry()
-    await finish()
-    await soon(batch, ['a:read'])
+    const again = fakeWork()
+    const reloaded = new Batch(db, again.work)
+    await reloaded.load()
+    await again.finish()
+    await soon(reloaded, ['a:read'])
+  })
+
+  it('stops taking changes after a failed write, even once the browser would take them again, and a reload shows what is stored', async () => {
+    const { db, batch } = await fresh()
+    const it = { id: 'IMG_1.jpg|1|1', path: 'IMG_1.jpg', name: 'IMG_1.jpg', seq: 0, status: 'read' as const }
+    await batch.typeOwn(it, '1', 'pos')
+    const write = db.write
+    db.write = full
+    expect(await batch.typeOwn(it, '1', 'neg')).toBeUndefined()
+    expect(batch.get().stopped).toMatch(/your result for tube 1 of IMG_1\.jpg/)
+    db.write = write
+    expect(await batch.typeOwn(it, '2', 'neg')).toBeUndefined()
+    expect(batch.get().typed).toEqual({ 'IMG_1.jpg|1|1|1': 'pos' })
+    const reloaded = new Batch(db, fakeWork().work)
+    await reloaded.load()
+    expect(reloaded.get().typed).toEqual({ 'IMG_1.jpg|1|1|1': 'pos' })
+  })
+
+  it("keeps the browser's own reason when a request fails after it was made", async () => {
+    const db = await Db.open(`test-${dbs++}`)
+    await db.write([{ put: 'items', key: 'a', value: 1 }])
+    // A put turned into an add of a key already there: the browser refuses it later, as a ConstraintError.
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, value: unknown, key?: IDBValidKey) {
+      return this.add(value, key)
+    }
+    try {
+      await expect(db.write([{ put: 'items', key: 'a', value: 2 }])).rejects.toMatchObject({ name: 'ConstraintError' })
+    } finally {
+      IDBObjectStore.prototype.put = put
+    }
   })
 
   it('a photo whose kept copy is gone waits to be added again, says so, and opens when it is', async () => {
@@ -268,6 +305,15 @@ describe('starting the page', () => {
   it('refuses a second tab, and a browser without Web Locks, and says why', async () => {
     expect(await start(fakeWork().work, locks(['pathoscan-bulk']))).toEqual({ refused: OTHER_TAB })
     expect(await start(fakeWork().work, {} as LockManager)).toEqual({ refused: NO_LOCKS })
+  })
+  it('stops the page when another tab takes the lock away', async () => {
+    let steal: (e: unknown) => void = () => {}
+    const stealable = { request: (_: string, __: unknown, f: (l: unknown) => unknown) => (f({ name: 'x' }), new Promise((_, fail) => (steal = fail))) } as unknown as LockManager
+    const got = await start(fakeWork().work, stealable, () => Db.open(`test-${dbs++}`))
+    if (!(got instanceof Batch)) throw new Error('not started')
+    steal(new DOMException('The lock was stolen.', 'AbortError'))
+    await vi.waitFor(() => expect(got.get().stopped).toMatch(/AbortError: The lock was stolen/))
+    expect(await got.addImport({ name: 'a.csv', rows: [], bad: [] })).toBeUndefined()
   })
   it("says so when storage can't be opened", async () => {
     const got = await start(fakeWork().work, locks(), () => Promise.reject(new DOMException('The user denied permission to access the database.', 'InvalidStateError')))
