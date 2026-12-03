@@ -1,5 +1,5 @@
 {
- "generated": "2026-11-20",
+ "generated": "2026-12-03",
  "note": "Synthetic runs only. Every number here comes from scripts/eval.ts on the code in src/lib.",
  "setup": {
   "scale": 0.5,
@@ -92,8 +92,8 @@
   "calibrated": {
    "confusion": {
     "pos": {
-     "pos": 3075,
-     "held": 3131,
+     "pos": 3071,
+     "held": 3135,
      "neg": 222
     },
     "neg": {
@@ -104,10 +104,10 @@
    },
    "samples": 16000,
    "wrong": 256,
-   "held": 7630,
-   "sensitivity": 0.4783758556316117,
+   "held": 7634,
+   "sensitivity": 0.47775357809583074,
    "specificity": 0.5264312578353532,
-   "accuracyCalled": 0.9694145758661887
+   "accuracyCalled": 0.9693999521874253
   },
   "finderMissed": 0,
   "byScenario": {
@@ -177,8 +177,8 @@
     "calibrated": {
      "confusion": {
       "pos": {
-       "pos": 296,
-       "held": 296,
+       "pos": 292,
+       "held": 300,
        "neg": 7
       },
       "neg": {
@@ -189,10 +189,10 @@
      },
      "samples": 1600,
      "wrong": 41,
-     "held": 808,
-     "sensitivity": 0.4941569282136895,
+     "held": 812,
+     "sensitivity": 0.48747913188647746,
      "specificity": 0.45454545454545453,
-     "accuracyCalled": 0.9482323232323232
+     "accuracyCalled": 0.9479695431472082
     }
    },
    "acidic": {
@@ -389,8 +389,8 @@
     "calibrated": {
      "confusion": {
       "pos": {
-       "pos": 2993,
-       "held": 2106,
+       "pos": 2989,
+       "held": 2110,
        "neg": 0
       },
       "neg": {
@@ -401,8 +401,8 @@
      },
      "samples": 5099,
      "wrong": 0,
-     "held": 2106,
-     "sensitivity": 0.58697783879192,
+     "held": 2110,
+     "sensitivity": 0.5861933712492645,
      "specificity": null,
      "accuracyCalled": 1
     }
@@ -588,7 +588,7 @@
     },
     "calibrated": {
      "wrong": 7,
-     "held": 40,
+     "held": 41,
      "samples": 320
     },
     "missed": 0
@@ -602,7 +602,7 @@
     },
     "calibrated": {
      "wrong": 7,
-     "held": 40,
+     "held": 41,
      "samples": 320
     },
     "missed": 0
@@ -616,7 +616,7 @@
     },
     "calibrated": {
      "wrong": 7,
-     "held": 40,
+     "held": 41,
      "samples": 320
     },
     "missed": 0
@@ -630,7 +630,7 @@
     },
     "calibrated": {
      "wrong": 7,
-     "held": 40,
+     "held": 41,
      "samples": 320
     },
     "missed": 0
@@ -644,7 +644,7 @@
     },
     "calibrated": {
      "wrong": 7,
-     "held": 40,
+     "held": 41,
      "samples": 320
     },
     "missed": 0
@@ -658,7 +658,7 @@
     },
     "calibrated": {
      "wrong": 7,
-     "held": 40,
+     "held": 41,
      "samples": 320
     },
     "missed": 0
@@ -672,7 +672,7 @@
     },
     "calibrated": {
      "wrong": 7,
-     "held": 40,
+     "held": 41,
      "samples": 320
     },
     "missed": 0
@@ -686,7 +686,7 @@
     },
     "calibrated": {
      "wrong": 7,
-     "held": 45,
+     "held": 46,
      "samples": 320
     },
     "missed": 0
@@ -758,7 +758,7 @@
     },
     "calibrated": {
      "wrong": 7,
-     "held": 40,
+     "held": 41,
      "samples": 320
     },
     "missed": 0
@@ -772,7 +772,7 @@
     },
     "calibrated": {
      "wrong": 7,
-     "held": 40,
+     "held": 41,
      "samples": 320
     },
     "missed": 0
@@ -786,7 +786,7 @@
     },
     "calibrated": {
      "wrong": 7,
-     "held": 40,
+     "held": 41,
      "samples": 320
     },
     "missed": 0
@@ -800,7 +800,7 @@
     },
     "calibrated": {
      "wrong": 7,
-     "held": 40,
+     "held": 41,
      "samples": 320
     },
     "missed": 0
@@ -814,7 +814,7 @@
     },
     "calibrated": {
      "wrong": 7,
-     "held": 40,
+     "held": 41,
      "samples": 320
     },
     "missed": 0
@@ -956,7 +956,7 @@
     },
     "calibrated": {
      "wrong": 7,
-     "held": 41,
+     "held": 42,
      "samples": 320
     },
     "missed": 0
@@ -970,7 +970,7 @@
     },
     "calibrated": {
      "wrong": 7,
-     "held": 40,
+     "held": 41,
      "samples": 320
     },
     "missed": 0
@@ -984,7 +984,7 @@
     },
     "calibrated": {
      "wrong": 8,
-     "held": 39,
+     "held": 40,
      "samples": 320
     },
     "missed": 0
@@ -1061,5 +1061,5 @@
    }
   ]
  },
- "seconds": 165
+ "seconds": 106
 }

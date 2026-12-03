@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { LIN8, labHue, lightCast, linToLab, toSrgb, type RGB } from './color'
 import { emptyConfusion, fitCut, fitLogistic, readSynthetic, score } from './evaluate'
 import { discRegion, findRegions, measure, readingOrder, type Features } from './find'
-import { readByGroup, readCalibrated, readMidpoint, readNaive, QC } from './readers'
+import { addedLight, LIT, readByGroup, readCalibrated, readMidpoint, readNaive, QC } from './readers'
 import { darken, makeRun, render, type Img, type Role } from './synth'
 
 const model = { w0: -3.7, w1: 7.8 }
@@ -123,6 +123,82 @@ describe('calibrated reader', () => {
     expect(group(['A', 'A', 'A', 'B', 'B', 'B'])).toBe('failed') // group B's controls are too close
     expect(readMidpoint([tube(0, 30), tube(0, 10)], ['sample', 'sample']).status).toBe('failed')
     expect(readNaive([tube(0, 30)], 23.5).status).toBe('ok')
+  })
+})
+
+describe('added light', () => {
+  // Made-up controls in linear light: the negative's dye takes out green and blue, the positive's blue.
+  const NC: RGB = [0.45, 0.1, 0.17]
+  const PC: RGB = [0.8, 0.45, 0.06]
+  /** A mix a of the way from NC to PC with g of the paper's white added on top, as Features.corrected. */
+  const colour = (a: number, g: number): RGB => NC.map((v, i) => toSrgb(v + a * (PC[i] - v) + g)) as RGB
+  const srgb = (c: RGB): RGB => c.map(toSrgb) as RGB
+
+  it('measures light added on top of a mix of the controls, and none on the mix alone', () => {
+    for (const a of [0, 0.3, 1]) {
+      expect(addedLight(colour(a, 0), srgb(NC), srgb(PC))).toBeCloseTo(0, 6)
+      expect(addedLight(colour(a, 0.15), srgb(NC), srgb(PC))).toBeCloseTo(0.15, 6)
+    }
+    expect(addedLight(colour(0.5, -0.04), srgb(NC), srgb(PC))).toBeCloseTo(-0.04, 6) // darker than the mix
+    expect(addedLight(colour(0.5, 0.1), srgb(NC), srgb(NC))).toBeNaN() // no line to measure from
+  })
+
+  /** A tube with a Lab hue for the call and a colour for the added-light check. */
+  const lit = (labHue: number, corrected: RGB): Features => ({ ...tube(labHue), corrected })
+  const read = (samples: Features[]) => readCalibrated([lit(90, srgb(PC)), lit(10, srgb(NC)), ...samples], roles(samples.length), model, band)
+  const flag = (n: number) =>
+    `${n} tube${n > 1 ? 's were' : ' was'} held because light on ${n > 1 ? 'them' : 'it'} may change ${n > 1 ? 'their colours' : 'its colour'}. Retake with the flash off and no lamp or window shining on the tubes.`
+
+  it('holds a tube it would call, either way, when the light added on it reaches QC.maxAddedLight', () => {
+    const over = QC.maxAddedLight + 0.005
+    const under = QC.maxAddedLight - 0.005
+    const r = read([lit(88, colour(0.9, over)), lit(12, colour(0.1, over)), lit(88, colour(0.9, under)), lit(12, colour(0.1, under))])
+    expect(r.status).toBe('ok')
+    for (const i of [2, 3]) {
+      expect(r.tubes[i]).toMatchObject({ call: 'held', reason: LIT })
+      expect(r.tubes[i].s).toBeDefined() // the score is kept for a grower who reads it by eye
+    }
+    expect(r.tubes.slice(4).map((t) => t.call)).toEqual(['pos', 'neg'])
+    expect(r.flags).toEqual([flag(2)])
+    expect(read([lit(88, colour(0.9, over))]).flags).toEqual([flag(1)])
+  })
+
+  it('never changes a call or the reason a tube is held for', () => {
+    const r = read([lit(50, colour(0.5, 0.3)), lit(88, colour(0.9, 0.3)), { ...lit(88, colour(0.9, 0.3)), clear: QC.minClear - 1 }])
+    expect(r.tubes[2]).toMatchObject({ call: 'held', reason: expect.stringMatching(/^Between the controls/) })
+    expect(r.tubes[3]).toMatchObject({ call: 'held', reason: LIT })
+    expect(r.tubes[4]).toMatchObject({ call: 'held', reason: expect.stringMatching(/clear pixels/) })
+    // Light can't make a tube read as the other colour: whatever the light, a call is the hue's or a hold.
+    for (const g of [-0.2, 0, 0.05, 0.2, 0.5])
+      for (const [hue, call] of [[88, 'pos'], [12, 'neg']] as const) expect(['held', call]).toContain(read([lit(hue, colour(hue > 50 ? 0.9 : 0.1, g))]).tubes[2].call)
+  })
+
+  it('holds no tube of synthetic runs in even light, and holds a positive with blue light on its liquid', { timeout: 30_000 }, () => {
+    // Blue light: daylight from a flash or a window in a photo white-balanced for a 3000 K room.
+    const blue = norm(lightCast(5500).map((v, i) => v / lightCast(3000)[i]) as RGB)
+    const addLight = (img: Img, box: { x0: number; y0: number; x1: number; y1: number }, k: number): Img => {
+      const data = img.data.slice()
+      for (let y = box.y0; y <= box.y1; y++)
+        for (let x = box.x0; x <= box.x1; x++) for (let c = 0; c < 3; c++) data[(y * img.width + x) * 4 + c] = Math.round(toSrgb(LIN8[data[(y * img.width + x) * 4 + c]] + k * blue[c]) * 255)
+      return { ...img, data }
+    }
+    let lightHolds = 0
+    for (let seed = 1; seed <= 20; seed++) {
+      const spec = makeRun(seed, 'typical', { kelvin: 5500, ev: 0, drift: 0 })
+      const rl = spec.tubes.map((t) => t.role)
+      const img = render(spec, 0.5)
+      const { regions } = findRegions(img)
+      expect(regions.length).toBe(rl.length)
+      const clean = readCalibrated(regions.map((r) => measure(img, r)), rl, model, band)
+      lightHolds += clean.tubes.filter((t) => t.reason === LIT).length
+      if (seed > 3) continue
+      const i = clean.tubes.findIndex((t, k) => rl[k] === 'sample' && t.call === 'pos' && t.p! > 0.95)
+      const lamp = addLight(img, regions[i], 0.25)
+      const after = readCalibrated(regions.map((r) => measure(lamp, r)), rl, model, band)
+      expect(after.tubes[i]).toMatchObject({ call: 'held', reason: LIT })
+      expect(after.tubes.map((t, k) => (k === i ? clean.tubes[k].call : t.call))).toEqual(clean.tubes.map((t) => t.call))
+    }
+    expect(lightHolds).toBe(0)
   })
 })
 

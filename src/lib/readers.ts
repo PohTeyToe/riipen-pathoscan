@@ -4,7 +4,7 @@
 // Calibrated: white-balanced on the paper next to each tube, scored against the run's own controls in
 // CIELAB, mapped to a probability by a one-feature logistic model, with a band where it holds the call.
 
-import { median } from './color'
+import { median, toLinear, type RGB } from './color'
 import type { Features } from './find'
 import type { Role } from './synth'
 
@@ -63,6 +63,32 @@ export const QC = {
    * liquid, the white to the last 8-bit step), so a call needs this margin.
    */
   hueFloor: 2,
+  /**
+   * Experimental, not in the live app: a called sample with this much light added on top of its liquid
+   * (addedLight, a share of the paper's white) is held instead. Frozen at 0.12, chosen on photos held privately,
+   * so that it can be tested on new photos without being tuned to them.
+   */
+  maxAddedLight: 0.12,
+}
+
+/**
+ * How much light sits on top of a tube's liquid, as a share of the paper's white, from colours as
+ * Features.corrected gives them. A sample's liquid is a mix of the dye's two forms, which the run's controls
+ * show, so its colour should lie near the line from the negative control to the positive one, in linear light:
+ * c = nc + a (pc - nc). Light from a flash, a lamp or a window adds about the same to every channel:
+ * c = nc + a (pc - nc) + g (1, 1, 1). This fits a and g by least squares and returns g. It is a rule of thumb,
+ * not physics: the dye, the tube's shape and the depth of the liquid can move a clean colour off that line too.
+ * NaN when the controls are the same colour.
+ */
+export function addedLight(sample: RGB, nc: RGB, pc: RGB): number {
+  const [c, n, p] = [sample, nc, pc].map((x) => x.map(toLinear))
+  const d = p.map((v, i) => v - n[i])
+  const y = c.map((v, i) => v - n[i])
+  const sum = (xs: number[]) => xs[0] + xs[1] + xs[2]
+  const dd = sum(d.map((v) => v * v))
+  const yd = sum(y.map((v, i) => v * d[i]))
+  const det = 3 * dd - sum(d) ** 2
+  return det > 1e-12 ? (dd * sum(y) - sum(d) * yd) / det : NaN
 }
 
 const sigmoid = (z: number) => 1 / (1 + Math.exp(-z))
@@ -105,6 +131,8 @@ const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.l
 const chroma = (f: Features) => Math.hypot(f.lab.a, f.lab.b)
 /** The reason for a tube the camera clipped (Features.clipped): no colour can be read there, so retake. */
 export const TOO_BRIGHT = 'Too bright here. Retake with less light.'
+/** The reason for a sample held by the added-light check (QC.maxAddedLight). */
+export const LIT = 'Light on this tube (a flash, lamp or window) may change its colour. Read by eye.'
 
 export function readCalibrated(feats: (Features | null)[], roles: Role[], model: Model, band: Band): RunRead {
   const pcs = feats.filter((f, i) => f && roles[i] === 'pc') as Features[]
@@ -160,7 +188,12 @@ export function readCalibrated(feats: (Features | null)[], roles: Role[], model:
 
   const areas = feats.flatMap((f) => (f?.area ? [f.area] : []))
   const maxArea = areas.length >= 3 ? QC.maxAreaShare * median(areas) : Infinity
+  // The line a sample's colour is checked against for added light: the positive control the scale uses and
+  // the negative controls' mean.
+  const pcColour = pcs[pcHues.indexOf(hPc)].corrected
+  const ncColour = [0, 1, 2].map((k) => mean(ncs.map((f) => f.corrected[k]))) as RGB
   let lightHeld = 0
+  let litHeld = 0
   const tubes = feats.map((f, i): TubeRead => {
     if (roles[i] !== 'sample') return controlRead(roles[i])
     if (!f) return held('No liquid colour found.')
@@ -172,6 +205,11 @@ export function readCalibrated(feats: (Features | null)[], roles: Role[], model:
     if (chroma(f) < QC.minChromaShare * cRef) return { ...held('Too pale to read against the controls.'), s }
     const p = pAt(model, s)
     const pRange = sRange(f).map((x) => pAt(model, x)) as [number, number]
+    // Light on the tube moves its colour, so a call it may have made is held. It never changes a call.
+    if ((pRange[0] >= band.hi || pRange[1] <= band.lo) && addedLight(f.corrected, ncColour, pcColour) >= QC.maxAddedLight) {
+      litHeld++
+      return { call: 'held', s, p, pRange, reason: LIT }
+    }
     if (pRange[0] >= band.hi) return { call: 'pos', s, p, pRange, reason: `${pct(p)} like the positive control.` }
     if (pRange[1] <= band.lo) return { call: 'neg', s, p, pRange, reason: `${pct(1 - p)} like the negative control.` }
     if (p > band.lo && p < band.hi) return { call: 'held', s, p, pRange, reason: `Between the controls (${pct(p)}). Read by eye.` }
@@ -180,6 +218,7 @@ export function readCalibrated(feats: (Features | null)[], roles: Role[], model:
   })
   const past = tubes.filter((t, i) => roles[i] === 'sample' && (t.s ?? 0) > QC.weakControlS).length
   if (past > 0) flags.push(`The positive control is weaker than ${past} sample${past > 1 ? 's' : ''}. Check it before trusting the run.`)
+  if (litHeld > 0) flags.push(`${litHeld} tube${litHeld > 1 ? 's were' : ' was'} held because light on ${litHeld > 1 ? 'them' : 'it'} may change ${litHeld > 1 ? 'their colours' : 'its colour'}. Retake with the flash off and no lamp or window shining on the tubes.`)
   if (lightHeld > 0) flags.push(`${lightHeld} tube${lightHeld > 1 ? 's were' : ' was'} held only because this photo can't pin down ${lightHeld > 1 ? 'their colours' : 'its colour'}. Retake it in even light, not too bright, with paper in view around each tube, to read ${lightHeld > 1 ? 'them' : 'it'}.`)
   return { status: 'ok', tubes, flags, scale }
 }
