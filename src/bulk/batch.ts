@@ -108,8 +108,8 @@ export interface State {
 
 const OPEN_FAILED = "Couldn't open this photo. It may not be a photo this browser can show."
 const READ_FAILED = "Couldn't read this photo."
-/** Why a photo waits to be added again when its kept copy has gone from the browser's storage. */
-export const GONE = "This photo's kept copy is gone from the browser's storage, and its labels and reading with it. Add the photo again to open it."
+/** Why a photo waits to be added again when its kept copy has gone from the browser's storage, or can't be opened. */
+export const GONE = "This photo's kept copy is missing from the browser's storage or can't be opened, and its labels and reading went with it. Add the photo again to open it."
 
 /** The browser's own reason for a failure, as it gave it. */
 export const said = (e: unknown) => {

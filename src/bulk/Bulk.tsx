@@ -39,7 +39,7 @@ const asAdded = (files: File[] | Added[]): Added[] => files.map((f) => (f instan
 
 /** The words for where a photo is, in the queue. */
 function where(item: Item, inHand: ReadonlySet<string>) {
-  if (item.status === 'waiting') return inHand.has(item.id) ? 'Waiting to open' : item.error ? 'Kept copy gone: add it again' : 'Add it again to open it'
+  if (item.status === 'waiting') return inHand.has(item.id) ? 'Waiting to open' : item.error ? 'Kept copy lost: add it again' : 'Add it again to open it'
   if (item.status === 'label') return 'To label'
   if (item.status === 'read') return item.read?.status === 'failed' ? runWord(item.read, item.roles!) : 'Read'
   return statusLine(item)
@@ -212,7 +212,7 @@ export function Bulk({ batch }: { batch: Batch }) {
       {lost.length > 0 && (
         <p className="alert lost">
           {lost.length - gone > 0 && `${lost.length - gone} photo${lost.length - gone === 1 ? ' was' : 's were'} not opened before the page closed. `}
-          {gone > 0 && `${gone} photo${gone === 1 ? "'s kept copy is" : "s' kept copies are"} gone from this browser's storage, with ${gone === 1 ? 'its' : 'their'} labels and reading. `}
+          {gone > 0 && `${gone} photo${gone === 1 ? "'s kept copy is" : "s' kept copies are"} missing from this browser's storage or can't be opened, with ${gone === 1 ? 'its' : 'their'} labels and reading. `}
           Add the same photos or folder again to open {lost.length === 1 ? 'it' : 'them'}; the rest stay as they are.
         </p>
       )}

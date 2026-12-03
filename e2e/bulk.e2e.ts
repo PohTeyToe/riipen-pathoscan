@@ -691,18 +691,18 @@ test("a kept copy the browser can't draw is never shown or labelled: its photo w
   )
   await page.reload()
 
-  // The damaged photo is never on show with a way to label it: the page says its copy is gone and moves to the next.
-  await expect(row('IMG_1.png')).toContainText('Kept copy gone: add it again')
-  await expect(page.locator('.alert.lost')).toContainText("1 photo's kept copy is gone from this browser's storage")
+  // The damaged photo is never on show with a way to label it: the page says its copy is lost and moves to the next.
+  await expect(row('IMG_1.png')).toContainText('Kept copy lost: add it again')
+  await expect(page.locator('.alert.lost')).toContainText("1 photo's kept copy is missing from this browser's storage or can't be opened, with its labels and reading.")
   await onShow(page, b)
   await expect(row('IMG_2.png')).toContainText('To label')
   // Picked from the list, it shows why and nothing to click.
   await row('IMG_1.png').getByRole('button').click()
-  await expect(page.locator('.stage .wait')).toContainText("This photo's kept copy is gone")
+  await expect(page.locator('.stage .wait')).toContainText("This photo's kept copy is missing from the browser's storage or can't be opened")
   await expect(page.locator('.shot')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Rings are right/ })).toHaveCount(0)
   await page.keyboard.press('Enter')
-  await expect(row('IMG_1.png')).toContainText('Kept copy gone: add it again')
+  await expect(row('IMG_1.png')).toContainText('Kept copy lost: add it again')
 
   // Added again, it opens as any photo.
   await page.locator('input[type=file][multiple]').first().setInputFiles([fileA])
