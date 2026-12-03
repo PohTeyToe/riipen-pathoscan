@@ -52,8 +52,14 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
       made = URL.createObjectURL(b)
       const img = new Image()
       img.src = made
-      await img.decode().catch(() => {})
-      if (live) setUrl(made)
+      // A kept copy the browser can't draw is never shown or labelled: its photo waits to be added again.
+      const drawn = await img.decode().then(
+        () => true,
+        () => false,
+      )
+      if (!live) return
+      if (drawn) setUrl(made)
+      else void batch.undrawable(item.id)
     })
     return () => {
       live = false

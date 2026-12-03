@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 import { PNG } from 'pngjs'
 import { makeRun, photograph, type Layout } from '../src/lib/synth'
@@ -658,4 +658,57 @@ test("a write the browser refuses stops the page: it says what wasn't saved and 
   await page.getByRole('button', { name: /^Readings/ }).click()
   await expect(page.getByRole('heading', { name: 'No photos read yet' })).toBeVisible()
   await expect(page.getByRole('status', { name: 'Import report' })).toHaveCount(0)
+})
+
+test("a kept copy the browser can't draw is never shown or labelled: its photo waits to be added again, and the rest stay", async ({ page }, testInfo) => {
+  await page.goto('/bulk.html')
+  const [a, b] = [photo('IMG_1.png', 0), photo('IMG_2.png', 1)]
+  // Files on disk, so the photo added again is the same file as before, date and all.
+  const [fileA, fileB] = [a, b].map((p) => {
+    const at = testInfo.outputPath(p.name)
+    writeFileSync(at, p.buffer)
+    return at
+  })
+  const row = (name: string) => page.locator('.queue li').filter({ hasText: name })
+  await page.locator('input[type=file][multiple]').first().setInputFiles([fileA, fileB])
+  await onShow(page, a)
+  await expect(row('IMG_2.png')).toContainText('To label')
+  // IMG_1's kept copy is damaged in the browser's storage, as a disk fault would leave it.
+  await page.evaluate(
+    () =>
+      new Promise<void>((ok, fail) => {
+        const open = indexedDB.open('pathoscan-bulk-reader')
+        open.onerror = () => fail(open.error)
+        open.onsuccess = () => {
+          const t = open.result.transaction('photos', 'readwrite')
+          const store = t.objectStore('photos')
+          const keys = store.getAllKeys()
+          keys.onsuccess = () => store.put({ type: 'image/jpeg', bytes: new Uint8Array([1, 2, 3]).buffer }, keys.result.find((k) => String(k).startsWith('IMG_1.png'))!)
+          t.oncomplete = () => (open.result.close(), ok())
+          t.onerror = () => fail(t.error)
+        }
+      }),
+  )
+  await page.reload()
+
+  // The damaged photo is never on show with a way to label it: the page says its copy is gone and moves to the next.
+  await expect(row('IMG_1.png')).toContainText('Kept copy gone: add it again')
+  await expect(page.locator('.alert.lost')).toContainText("1 photo's kept copy is gone from this browser's storage")
+  await onShow(page, b)
+  await expect(row('IMG_2.png')).toContainText('To label')
+  // Picked from the list, it shows why and nothing to click.
+  await row('IMG_1.png').getByRole('button').click()
+  await expect(page.locator('.stage .wait')).toContainText("This photo's kept copy is gone")
+  await expect(page.locator('.shot')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Rings are right/ })).toHaveCount(0)
+  await page.keyboard.press('Enter')
+  await expect(row('IMG_1.png')).toContainText('Kept copy gone: add it again')
+
+  // Added again, it opens as any photo.
+  await page.locator('input[type=file][multiple]').first().setInputFiles([fileA])
+  await expect(page.locator('.queue li')).toHaveCount(2)
+  await expect(row('IMG_1.png')).toContainText('To label')
+  await expect(page.locator('.alert.lost')).toHaveCount(0)
+  await row('IMG_1.png').getByRole('button').click()
+  await onShow(page, a)
 })

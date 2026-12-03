@@ -277,6 +277,9 @@ export class Batch {
     return jpeg
   }
 
+  /** A kept copy the browser gave back but can't draw is as good as gone: its photo waits to be added again. */
+  undrawable = (id: string) => this.lose([id])
+
   /** A results file loaded: kept beside any loaded before. */
   addImport = (imp: Import) =>
     this.change(`your results from ${imp.name}`, () => {
