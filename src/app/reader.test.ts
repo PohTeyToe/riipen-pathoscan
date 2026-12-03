@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { discRegion, type Region } from '../lib/find'
 import type { RunRead, TubeRead } from '../lib/readers'
-import { liquidCentre, makeRun, photograph, render, type Img, type Role } from '../lib/synth'
+import { liquidCentre, makeRun, photograph, render, tubeX, type Img, type Role } from '../lib/synth'
 import { sclerotinia } from './assays/sclerotinia'
 import { findRings, fixTap, LABELS, labelTap, readTubes, RING_STROKE_PX, ringShape, ROLES, tapInOrder, tubeAt } from './reader'
 import { newRun, tally, tapsDecided, treatAtFor, type Run, type Tap } from './run'
@@ -460,6 +460,39 @@ const runRead = (samples: TubeRead['call'][], status: RunRead['status'] = 'ok'):
   roles: ROLES,
 })
 const taps = (t: Record<number, Tap>): Tap[] => Array.from({ length: 10 }, (_, i) => t[i] ?? null)
+
+describe('a ring a tap puts on the empty top of a tube, clear plastic over the paper', () => {
+  // Synthetic runs drawn as the scene: a tube from its cap at y = 30 down to its tip at 372, its liquid from 372 - 140 * fill.
+  const shots = [
+    { seed: 7, light: 'even light', shoot: (run: ReturnType<typeof makeRun>) => render(run, 1) },
+    { seed: 12, light: 'even light', shoot: (run: ReturnType<typeof makeRun>) => render(run, 1) },
+    { seed: 20, light: 'a warm lamp at the left', shoot: (run: ReturnType<typeof makeRun>) => photograph(run, 'row', { kelvin: 3000, from: 'left' }).img },
+  ]
+  it.each(shots)('holds that tube, never calls it positive or negative: seed $seed, $light', ({ seed, shoot }) => {
+    const run = makeRun(seed)
+    const photo = shoot(run)
+    const p = photo.width / 360
+    const found = findRings(photo)
+    const ringOf = (i: number) => tubeAt(found, found, liquidCentre(run, i).x, liquidCentre(run, i).y, photo.width, p) as number
+    for (let i = 2; i < 10; i++) {
+      const top = 372 - 140 * run.tubes[i].fill
+      // A tube the finder missed, tapped high on its empty plastic, halfway down it, or just above the liquid,
+      // where the ring reaches a little way into the liquid.
+      for (const [y, reason] of [
+        [80, 'No liquid colour found.'],
+        [(62 + top) / 2, 'No liquid colour found.'],
+        [top - 12, 'Mostly glare or reflection.'],
+      ] as const) {
+        const missed = found.filter((_, k) => k !== ringOf(i))
+        const added = fixTap(missed, missed, tubeX(run, i), y, photo.width, p) as Region[]
+        const rings = run.tubes.map((_, j) => (j === i ? added[added.length - 1] : found[ringOf(j)]))
+        const read = readTubes(photo, rings, ROLES)
+        expect(read.status).toBe('ok')
+        expect([seed, i, Math.round(y), read.tubes[i]]).toEqual([seed, i, Math.round(y), { call: 'held', reason }])
+      }
+    }
+  })
+})
 
 describe('the outcome', () => {
   it('counts the reader positives against each treatAt', () => {

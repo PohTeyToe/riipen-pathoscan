@@ -913,7 +913,7 @@ test('a run of six samples says so on its button before reading, counts six and 
   for (const tube of photo.tubes.slice(8)) await tapPhoto(page, photo.size, tube)
   await expect(page.getByRole('heading', { name: '8 of 10 tubes', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0)
-  await expect(page.getByText('A full kit has 8 samples. Tap any tube that has no ring.')).toBeVisible()
+  await expect(page.getByText('A full kit has 8 samples. Tap the liquid in any tube with no ring.')).toBeVisible()
   await page.getByRole('button', { name: 'Read 6 samples' }).click()
   await expect(page.getByText('Tap the tubes in order: +, −, then 1 to 6.')).toBeVisible()
   await expect(page.getByText('A full kit has 8 samples. Tap Back to ring a tube that has none.')).toBeVisible()

@@ -10,13 +10,17 @@ import { Shot } from './Shot'
 import { getPhoto, saveRead, takePhoto } from './store'
 import { Bar, useArmed } from './ui'
 
-/** The line under the ring count: while the count can't be read, why and what to do; else how rings are fixed. */
+/**
+ * The line under the ring count: while the count can't be read, why and what to do; else where to tap. A ring
+ * goes exactly where the finger lands, so the line says to tap the liquid: a ring on a tube's empty top reads
+ * clear plastic, and the tube is held (reader.test.ts). Two lines beside Zoom in on a 360 px phone, as before.
+ */
 export const ringsNote = (n: number) =>
   n > LABELS.length
     ? 'Too many rings. Tap the extra ones to remove them.'
     : n < MIN_TUBES
-      ? 'Too few rings. Tap each tube that has no ring.'
-      : 'Tap a tube to ring it. Tap a ring to remove it.'
+      ? "Too few rings. Tap each missed tube's liquid."
+      : 'Tap the liquid at the bottom of a tube.'
 
 /**
  * What the screen says after a tap that changed nothing at a stage: why, and what to do instead. Where the spot
@@ -295,7 +299,7 @@ export function Photo({ run, assay, act, back, error }: Props) {
         </button>
         {short && (
           <p className="note under">
-            A full kit has {kit - 2} samples. {stage === 'rings' ? 'Tap any tube that has no ring.' : 'Tap Back to ring a tube that has none.'}
+            A full kit has {kit - 2} samples. {stage === 'rings' ? 'Tap the liquid in any tube with no ring.' : 'Tap Back to ring a tube that has none.'}
           </p>
         )}
         {/* Down here, not above the photo, so a message never moves the photo under the finger. */}

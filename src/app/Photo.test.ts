@@ -4,10 +4,10 @@ import { missNote, ringsNote } from './Photo'
 describe('the line under the ring count', () => {
   it('says why the button is off and what to do, in plain words', () => {
     for (const n of [11, 15]) expect(ringsNote(n)).toBe('Too many rings. Tap the extra ones to remove them.')
-    for (const n of [0, 1, 2]) expect(ringsNote(n)).toBe('Too few rings. Tap each tube that has no ring.')
+    for (const n of [0, 1, 2]) expect(ringsNote(n)).toBe("Too few rings. Tap each missed tube's liquid.")
   })
-  it('says how to fix rings while the count can be read', () => {
-    for (const n of [3, 8, 10]) expect(ringsNote(n)).toBe('Tap a tube to ring it. Tap a ring to remove it.')
+  it('says to tap the liquid at the bottom of a tube while the count can be read, as a ring goes where the finger lands', () => {
+    for (const n of [3, 8, 10]) expect(ringsNote(n)).toBe('Tap the liquid at the bottom of a tube.')
   })
 })
 
