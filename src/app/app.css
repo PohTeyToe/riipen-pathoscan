@@ -639,9 +639,9 @@ h1 {
   .result .body {
     display: grid;
     grid-template: 'summary photo' auto 'calls photo' minmax(0, 1fr) / minmax(0, 1fr) auto;
-    gap: 20px 40px;
+    gap: 12px 40px;
     min-height: 0;
-    padding-block: 20px;
+    padding-block: 16px;
     container-type: size;
   }
   .summary,
@@ -650,8 +650,10 @@ h1 {
     flex-direction: column;
     gap: 20px;
   }
+  /* Closer together, so a line about a running timer still leaves a held tube in view. */
   .summary {
     grid-area: summary;
+    gap: 12px;
   }
   .calls {
     grid-area: calls;
