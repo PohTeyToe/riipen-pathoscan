@@ -67,7 +67,7 @@ export default defineConfig({
     // Images stay their own files, the way a photo swapped in for a drawing would be, so the offline test covers that path.
     assetsInlineLimit: 0,
     rolldownOptions: {
-      input: { index: 'index.html', app: 'app.html' },
+      input: { index: 'index.html', app: 'app.html', bulk: 'bulk.html' },
     },
   },
   server: { port: 5102, strictPort: true },
