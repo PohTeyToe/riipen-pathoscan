@@ -38,13 +38,13 @@ function readPhoto(seed: number, roles = ROLES) {
 
 describe('tube labels and results as a lab may write them', () => {
   it('reads +, −, and samples 1 to 8 in their usual spellings', () => {
-    for (const s of ['+', 'POS', 'pos', 'PC', 'Positive control', "'+", ' positive ']) expect(tubeLabel(s), s).toBe('+')
-    for (const s of ['-', '−', '–', 'NEG', 'nc', 'Negative', 'negative control', "'-"]) expect(tubeLabel(s), s).toBe('−')
+    for (const s of ['+', 'POS', 'pos', 'PC', 'Positive control', ' positive ']) expect(tubeLabel(s), s).toBe('+')
+    for (const s of ['-', '−', '–', 'NEG', 'nc', 'Negative', 'negative control']) expect(tubeLabel(s), s).toBe('−')
     for (const [s, l] of [['1', '1'], ['08', '8'], ['S3', '3'], ['Sample 4', '4'], ['tube #5', '5'], ['T6', '6']]) expect(tubeLabel(s), s).toBe(l)
     for (const s of ['9', '0', 'A1', '', 'sample']) expect(tubeLabel(s), s).toBeUndefined()
   })
   it('reads Positive and Negative in their few usual spellings, and leaves anything else unread', () => {
-    for (const s of ['Positive', 'pos', '+', 'Yellow', 'Detected', "'+"]) expect(ownResult(s), s).toBe('pos')
+    for (const s of ['Positive', 'pos', '+', 'Yellow', 'Detected']) expect(ownResult(s), s).toBe('pos')
     for (const s of ['Negative', 'NEG', '-', '−', 'pink', 'Not detected']) expect(ownResult(s), s).toBe('neg')
     for (const s of ['', 'maybe', 'inconclusive', '?', '1', '0', 'yes', 'no', 'Held']) expect(ownResult(s), s).toBeUndefined()
   })
@@ -52,20 +52,31 @@ describe('tube labels and results as a lab may write them', () => {
 
 describe('a results CSV', () => {
   it('splits on the delimiter given, keeps quoted commas, quotes and line breaks, drops a BOM and blank lines, and keeps the line each row starts on', () => {
-    expect(parseCsv('\uFEFF\r\na,b,c\r\n"x, y","say ""hi""\nthere",3\r\n\r\nz,,\r\n', ',')).toEqual([
-      { line: 2, cells: ['a', 'b', 'c'] },
-      { line: 3, cells: ['x, y', 'say "hi"\nthere', '3'] },
-      { line: 6, cells: ['z', '', ''] },
-    ])
-    expect(parseCsv('a;b\r1;2,5', ';')).toEqual([
-      { line: 1, cells: ['a', 'b'] },
-      { line: 2, cells: ['1', '2,5'] },
-    ])
+    expect(parseCsv('\uFEFF\r\na,b,c\r\n"x, y","say ""hi""\nthere",3\r\n\r\nz,"",\r\n', ',')).toEqual({
+      rows: [
+        { line: 2, cells: ['a', 'b', 'c'] },
+        { line: 3, cells: ['x, y', 'say "hi"\nthere', '3'] },
+        { line: 6, cells: ['z', '', ''] },
+      ],
+    })
+    expect(parseCsv('a;b\r1;2,5', ';')).toEqual({
+      rows: [
+        { line: 1, cells: ['a', 'b'] },
+        { line: 2, cells: ['1', '2,5'] },
+      ],
+    })
+  })
+
+  it('stops at a quote out of place, with the rows before it and the line it is on', () => {
+    expect(parseCsv('a,b\n1,"open\n2,3\n', ',')).toEqual({ rows: [{ line: 1, cells: ['a', 'b'] }], bad: { line: 2, why: 'has a quote that is never closed' } })
+    expect(parseCsv('a,b\n1,"x\ny"z\n', ',')).toEqual({ rows: [{ line: 1, cells: ['a', 'b'] }], bad: { line: 3, why: 'has text straight after a closing quote' } })
+    expect(parseCsv('a,b\n1,5" tube\n', ',')).toEqual({ rows: [{ line: 1, cells: ['a', 'b'] }], bad: { line: 2, why: 'has a quote inside a field' } })
+    expect(parseCsv('a,"b""', ',')).toEqual({ rows: [], bad: { line: 1, why: 'has a quote that is never closed' } })
   })
 
   it('finds its columns by their headings, in any order, split on commas, semicolons or tabs, a blank line or two before them', () => {
     for (const d of [',', ';', '\t']) {
-      const text = ['', '', ['Tube', 'Your result', 'File'].join(d), ['3', 'Positive', 'IMG_1.jpg'].join(d)].join('\n')
+      const text = ['', '', ['Tube', 'Result', 'File'].join(d), ['3', 'Positive', 'IMG_1.jpg'].join(d)].join('\n')
       expect(readResults(text, 'ours.csv'), JSON.stringify(d)).toEqual({ name: 'ours.csv', rows: [{ line: 4, file: 'IMG_1.jpg', tube: '3', result: 'pos' }], bad: [] })
     }
   })
@@ -87,21 +98,24 @@ describe('a results CSV', () => {
     })
   })
 
-  it("loads a table downloaded from this page by its \"Your result\" column, never the reader's call", () => {
+  it('refuses the whole file, with the line, when a quote is never closed or sits inside a field, so no later line is lost unsaid', () => {
+    // An open quote in a note would swallow every line after it.
+    const open = readResults('File,Tube,Result,Notes\na.png,1,Positive,"left open\nb.png,2,Negative,\nc.png,3,Positive,\n', 'ours.csv')
+    expect(open).toEqual({ error: expect.stringMatching(/^ours\.csv isn't loaded: line 2 /) })
+    expect(readResults('File,Tube,Result\na.png,1,Positive\nb.png,2,Nega"tive\n', 'ours.csv')).toEqual({ error: expect.stringMatching(/^ours\.csv isn't loaded: line 3 /) })
+    expect(readResults('File,Tube,Result\n"a.png"x,1,Positive\n', 'ours.csv')).toEqual({ error: expect.stringMatching(/^ours\.csv isn't loaded: line 2 /) })
+  })
+
+  it("refuses a table downloaded from this page: its names are guarded against formulas, so a result in it could land on another photo", () => {
     const { roles, rings, read } = readPhoto(0)
-    const rows = rowsOf(item('a.png', { roles, rings, read }), { '1': 'pos', '2': 'neg' })
-    // The reader called sample 1 Negative: their positive, missed.
-    expect(rows[2].call).toBe('neg')
-    const got = readResults(tableCsv(rows), 'table.csv')
-    expect('rows' in got && got.rows).toEqual([
-      { line: 4, file: 'a.png', tube: '1', result: 'pos' },
-      { line: 5, file: 'a.png', tube: '2', result: 'neg' },
-    ])
+    // Both names download as '=x.png.
+    const rows = ['=x.png', "'=x.png"].flatMap((p) => rowsOf(item(p, { roles, rings, read }), { '1': 'pos' }))
+    expect(readResults(tableCsv(rows), 'table.csv')).toEqual({ error: expect.stringMatching(/^table\.csv is a table downloaded from this page/) })
   })
 
   it('refuses a file without the three headings, or with two columns that could be one', () => {
-    expect(readResults('IMG_1.jpg,1,Positive\nIMG_1.jpg,2,Negative', 'ours.csv')).toEqual({ error: 'The first line of ours.csv must name its columns: File, Tube and Your result.' })
-    expect(readResults('File,Tube,Reader call\na,1,Positive', 'ours.csv')).toEqual({ error: 'The first line of ours.csv must name its columns: File, Tube and Your result.' })
+    expect(readResults('IMG_1.jpg,1,Positive\nIMG_1.jpg,2,Negative', 'ours.csv')).toEqual({ error: 'The first line of ours.csv must name its columns: File, Tube and Result.' })
+    expect(readResults('File,Tube,Call\na,1,Positive', 'ours.csv')).toEqual({ error: 'The first line of ours.csv must name its columns: File, Tube and Result.' })
     expect(readResults('File,Tube,Result,Lab result\na,1,Positive,Negative', 'ours.csv')).toEqual({ error: 'ours.csv has 2 columns that could be the same one: "Result" and "Lab result". Keep one of them.' })
     expect(readResults('\n\n', 'ours.csv')).toEqual({ error: 'ours.csv has nothing in it.' })
   })
@@ -174,8 +188,8 @@ describe('the import report', () => {
     expect(lines.map((l) => [l.from, l.line, l.fate, l.why])).toEqual([
       ['ours.csv', 2, 'compared', ''],
       ['ours.csv', 3, 'by-name', 'Matched to run1/a.png by its file name only.'],
-      ['ours.csv', 4, 'conflict', 'Lines 4 and 5 give this tube different results. None is used.'],
-      ['ours.csv', 5, 'conflict', 'Lines 4 and 5 give this tube different results. None is used.'],
+      ['ours.csv', 4, 'conflict', '2 lines give this tube different results (lines 4, 5). None is used.'],
+      ['ours.csv', 5, 'conflict', '2 lines give this tube different results (lines 4, 5). None is used.'],
       ['ours.csv', 6, 'no-tube', "That photo's run has 1 sample."],
       ['ours.csv', 7, 'control', 'Controls are never compared.'],
       ['ours.csv', 8, 'no-photo', 'No photo here has this path. run1/a.png has its name.'],
@@ -189,6 +203,13 @@ describe('the import report', () => {
     // A conflicting tube is in the table with neither result, said to differ.
     const rows = rowsOf(items[0], by.get(items[0].id))
     expect(rows[4]).toMatchObject({ label: '3', own: undefined, conflict: true, verdict: undefined })
+  })
+
+  it('explains a conflict with a count and the first few lines, however many lines give the tube', () => {
+    const many = imp('ours.csv', Array.from({ length: 10_000 }, (_, k) => [k + 2, 'run1/a.png', '1', k % 2 ? 'neg' : 'pos'] as [number, string, string, 'pos' | 'neg']))
+    const { lines } = judge(items, [many], {})
+    expect(lines[0].why).toBe('10,000 lines give this tube different results (lines 2, 3, 4, …). None is used.')
+    expect(Math.max(...lines.map((l) => l.why.length))).toBeLessThan(100)
   })
 
   it('downloads as a CSV of every line', () => {

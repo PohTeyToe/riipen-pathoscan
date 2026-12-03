@@ -174,8 +174,8 @@ export const differences = (rows: Row[]) => [...rows.filter((r) => r.verdict ===
 
 // ---- The lab's own results ----
 
-/** Text from a spreadsheet: a leading apostrophe (a guard against formulas) and spaces off, in capitals. */
-const plain = (s: string) => s.trim().replace(/^'/, '').trim().toUpperCase()
+/** Text from a spreadsheet, spaces off, in capitals. */
+const plain = (s: string) => s.trim().toUpperCase()
 
 /** A tube's label as the page knows it (+, −, 1 to 8) from the ways a spreadsheet may write it, or undefined. */
 export function tubeLabel(s: string): string | undefined {
@@ -200,36 +200,40 @@ export interface CsvRow {
   cells: string[]
 }
 
-/** A CSV's rows split on `delim`, quotes honoured, a BOM dropped. Blank rows are left out, and every row keeps the line it starts on. */
-export function parseCsv(text: string, delim: string): CsvRow[] {
+/**
+ * A CSV's rows split on `delim`, a BOM dropped, blank rows left out, each row with the line it starts on. Strict
+ * about quotes: a field in quotes must close them before the next delimiter or line, and a quote anywhere else
+ * is out of place. Either stops the reading there: `rows` are those before it, and `bad` says where and why.
+ */
+export function parseCsv(text: string, delim: string): { rows: CsvRow[]; bad?: { line: number; why: string } } {
   text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
   const rows: CsvRow[] = []
-  let [cells, f, quoted, line, at] = [[] as string[], '', false, 1, 1]
-  const end = () => {
-    cells.push(f)
-    if (cells.some((x) => x.trim())) rows.push({ line: at, cells })
-    ;[cells, f] = [[], '']
+  let [cells, f, line, at] = [[] as string[], '', 1, 1]
+  for (let k = 0; k <= text.length; k++) {
+    if (text[k] === '"') {
+      if (f) return { rows, bad: { line, why: 'has a quote inside a field' } }
+      const opened = line
+      for (k++; text[k] !== '"' || text[k + 1] === '"'; k++) {
+        if (k >= text.length) return { rows, bad: { line: opened, why: 'has a quote that is never closed' } }
+        if (text[k] === '"') k++
+        else if (text[k] === '\n') line++
+        f += text[k]
+      }
+      if (k + 1 < text.length && text[k + 1] !== delim && text[k + 1] !== '\n') return { rows, bad: { line, why: 'has text straight after a closing quote' } }
+    } else if (text[k] === delim) cells.push(f), (f = '')
+    else if (text[k] === '\n' || k === text.length) {
+      cells.push(f)
+      if (cells.some((x) => x.trim())) rows.push({ line: at, cells })
+      ;[cells, f, at] = [[], '', ++line]
+    } else f += text[k]
   }
-  for (let k = 0; k < text.length; k++) {
-    const c = text[k]
-    if (quoted) {
-      if (c === '"' && text[k + 1] === '"') (f += '"'), k++
-      else if (c === '"') quoted = false
-      else (f += c), c === '\n' && line++
-    } else if (c === '"') quoted = true
-    else if (c === delim) cells.push(f), (f = '')
-    else if (c === '\n') end(), (at = ++line)
-    else f += c
-  }
-  if (f || cells.length) end()
-  return rows
+  return { rows }
 }
 
-/**
- * The headings a results file's columns go by, case aside. The result column is never the exported table's
- * "Reader call": a table downloaded from this page loads back by its "Your result" column.
- */
-export const HEADINGS = { file: ['File', 'File name', 'Photo'], tube: ['Tube'], result: ['Your result', 'Result', 'Lab result'] } as const
+/** The headings a results file's columns go by, case aside. */
+export const HEADINGS = { file: ['File', 'File name', 'Photo'], tube: ['Tube'], result: ['Result', 'Lab result', 'Your result'] } as const
+/** The column only this page's own download has: such a file is refused. */
+const OWN_EXPORT = 'READER CALL'
 
 /** One line of a results file that gives a result: the line it is on, the file name as written, the tube's label (+, −, 1 to 8). */
 export interface ResultRow {
@@ -247,21 +251,29 @@ export interface Import {
 }
 
 /**
- * A results file: a first line of headings naming the three columns (HEADINGS: File, Tube and Your result),
- * split on commas, semicolons or tabs, whichever finds them. Each later line is one tube's result. A file
- * whose headings name two columns that could be the same one is refused, as is a file without the three.
+ * The lab's own results file: a first line of headings naming the three columns (HEADINGS: File, Tube and
+ * Result), split on commas, semicolons or tabs, whichever finds them. Each later line is one tube's result. A
+ * file is refused whole, nothing of it used, if its headings name two columns that could be the same one, if
+ * it lacks one of the three, if it is a table downloaded from this page, or if a quote is out of place.
  */
 export function readResults(text: string, name: string): Import | { error: string } {
+  let bad: { line: number; why: string } | undefined
   for (const delim of [',', ';', '\t']) {
-    const [head, ...body] = parseCsv(text, delim)
-    if (!head) return { error: `${name} has nothing in it.` }
+    const got = parseCsv(text, delim)
+    bad ??= got.bad
+    const [head, ...body] = got.rows
+    if (!head) continue
     const heads = head.cells.map((h) => plain(h).replace(/\s+/g, ' '))
     const at = Object.fromEntries(
       Object.entries(HEADINGS).map(([k, names]) => [k, heads.flatMap((h, i) => (names.some((n) => n.toUpperCase() === h) ? [i] : []))]),
     ) as Record<keyof typeof HEADINGS, number[]>
-    if (Object.values(at).some((c) => !c.length)) continue
+    if (!at.file.length || !at.tube.length) continue
+    if (heads.includes(OWN_EXPORT))
+      return { error: `${name} is a table downloaded from this page (it has a "Reader call" column). Load your lab's own results file: the page compares the reader with your results, never with itself.` }
+    if (!at.result.length) continue
     const two = Object.values(at).find((c) => c.length > 1)
     if (two) return { error: `${name} has ${two.length} columns that could be the same one: ${two.map((i) => `"${head.cells[i].trim()}"`).join(' and ')}. Keep one of them.` }
+    if (got.bad) return { error: unreadable(name, got.bad) }
     const out: Import = { name, rows: [], bad: [] }
     for (const { line, cells } of body) {
       const [file, tube, result] = [at.file[0], at.tube[0], at.result[0]].map((c) => (cells[c] ?? '').trim())
@@ -282,8 +294,13 @@ export function readResults(text: string, name: string): Import | { error: strin
     }
     return out
   }
+  if (bad) return { error: unreadable(name, bad) }
+  if (!text.trim()) return { error: `${name} has nothing in it.` }
   return { error: `The first line of ${name} must name its columns: ${HEADINGS.file[0]}, ${HEADINGS.tube[0]} and ${HEADINGS.result[0]}.` }
 }
+
+const unreadable = (name: string, bad: { line: number; why: string }) =>
+  `${name} isn't loaded: line ${bad.line} ${bad.why}. A field with a quote or a comma in it must be in quotes, its own quotes doubled (""). Fix that line and load the file again; nothing from it was used.`
 
 /** File name endings a browser may open as a photo. */
 export const PHOTO_EXT = /\.(jpe?g|png|webp|gif|bmp|tiff?|heic|heif|avif)$/i
@@ -413,7 +430,7 @@ export function judge(items: Item[], imports: Import[], typed: Typed): Judged {
       k in typed
         ? ['replaced', 'A result picked on the page replaces it.']
         : differ
-          ? ['conflict', `Lines ${and(hits.map((h) => `${h.line.line}${h.line.from === hits[0].line.from ? '' : ` of ${h.line.from}`}`))} give this tube different results. None is used.`]
+          ? ['conflict', `${hits.length.toLocaleString('en')} lines give this tube different results (lines ${hits.slice(0, 3).map((h) => `${h.line.line}${h.line.from === hits[0].line.from ? '' : ` of ${h.line.from}`}`).join(', ')}${hits.length > 3 ? ', …' : ''}). None is used.`]
           : !n
             ? ['not-read', item.status === 'left-out' ? 'That photo was left out.' : item.status === 'error' ? "That photo couldn't be opened." : "That photo isn't read yet."]
             : !LABELS.slice(0, n).includes(tube)
@@ -434,9 +451,6 @@ export function judge(items: Item[], imports: Import[], typed: Typed): Judged {
   }
   return { by, lines, filed: new Set(tubes.keys()) }
 }
-
-/** "a, b and c". */
-const and = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs.join(''))
 
 /** The import report as a CSV: every line of every results file loaded, with what became of it and why. */
 export function reportCsv(lines: Line[]): string {

@@ -146,8 +146,9 @@ export function Table({ batch, state, open }: { batch: Batch; state: State; open
           )}
         </div>
         <p className="note quiet noprint">
-          Your results file is a CSV whose first line names its columns: {HEADINGS.file[0]} (the photo's file name, or its path in the folder you added), {HEADINGS.tube[0]} (+, −, or 1 to 8;
-          POS and NEG work too) and {HEADINGS.result[0]} (Positive or Negative). You can also pick a result in the table, tube by tube. Number your samples in the rack's order, + and − first.
+          Your results file is your lab's own CSV whose first line names its columns: {HEADINGS.file[0]} (the photo's file name, or its path in the folder you added), {HEADINGS.tube[0]} (+,
+          −, or 1 to 8; POS and NEG work too) and {HEADINGS.result[0]} (Positive or Negative). A table downloaded from this page can't be loaded. You can also pick a result in the
+          table, tube by tube. Number your samples in the rack's order, + and − first.
         </p>
         <p className="note quiet">
           Browsers decode a JPEG a little differently, so a tube close to a cut-off can be called in one browser and held in another: on 300 test photos, 3 of 2,360 samples were. Each
@@ -253,79 +254,76 @@ export function Table({ batch, state, open }: { batch: Batch; state: State; open
 const place = (r: Row) => (r.role === 'pc' ? 'Positive control' : r.role === 'nc' ? 'Negative control' : r.place === undefined ? '' : `${r.place}%`)
 const gap = (r: Row) => (r.gap === undefined ? '' : `${r.gap.toFixed(0)}°`)
 
-/** One photo's rows. Drawn again only when its rows change, so a result picked in one photo leaves the others be. */
-const PhotoRows = memo(
-  function PhotoRows({ rows, batch, open, filed }: { rows: Row[]; batch: Batch; open: (id: string) => void; filed: ReadonlySet<string> }) {
-    const { item } = rows[0]
-    const failed = item.read?.status === 'failed'
-    return (
-      <tbody className={failed ? 'failed' : undefined}>
-        {rows.map((r, k) => (
-          <tr key={r.i} className={r.verdict}>
-            {k === 0 && (
-              <>
-                <th scope="rowgroup" rowSpan={rows.length} className="photo-name">
-                  <button type="button" className="link" onClick={() => open(item.id)}>
-                    {item.path}
-                  </button>
-                  {item.labelledBy && item.labelledBy !== 'hand' && <span className="quiet"> Labels: {LABELLED_WORD[item.labelledBy]}.</span>}
-                </th>
-                <td rowSpan={rows.length} className="run">
-                  <strong className={failed ? 'alert' : undefined}>{r.run}</strong>
-                  {r.runWhy.map((f) => (
-                    <span key={f} className={failed ? 'why' : 'why quiet'}>
-                      {f}
-                    </span>
-                  ))}
-                </td>
-                <td rowSpan={rows.length} className="num">
-                  {gap(r)}
-                </td>
-              </>
-            )}
-            <td className="tube">{r.label}</td>
-            <td>
-              <img src={item.crops?.[r.i]} alt="" loading="lazy" />
-            </td>
-            <td className="num place">{place(r)}</td>
-            <td className={`call ${r.call}`}>{CALL_WORD[r.call]}</td>
-            <td className="why">{r.why}</td>
-            <td>
-              <select
-                aria-label={`Your result for tube ${r.label} of ${item.path}`}
-                value={r.own ?? ''}
-                // "—" over a result from a file is a result of its own: none, whatever the file says.
-                onChange={(e) => void batch.typeOwn(item, r.label, (e.target.value as Own) || (filed.has(typedKey(item, r.label)) ? 'none' : undefined))}
-              >
-                <option value="">—</option>
-                <option value="pos">Positive</option>
-                <option value="neg">Negative</option>
-              </select>
-              <span className="printonly">{r.own && OWN_WORD[r.own]}</span>
-            </td>
-            <td className="verdict">{r.conflict ? 'Your results differ: see the import report' : r.verdict && VERDICT_WORD[r.verdict]}</td>
-          </tr>
-        ))}
-      </tbody>
-    )
-  },
-  // Rows are made afresh on every change; the same photo with the same results draws the same.
-  (a, b) => a.rows[0].item === b.rows[0].item && a.rows.every((r, i) => r.own === b.rows[i].own && r.conflict === b.rows[i].conflict) && a.batch === b.batch && a.filed === b.filed,
-)
-
+/** One photo's rows. */
+const PhotoRows = memo(function PhotoRows({ rows, batch, open, filed }: { rows: Row[]; batch: Batch; open: (id: string) => void; filed: ReadonlySet<string> }) {
+  const { item } = rows[0]
+  const failed = item.read?.status === 'failed'
+  return (
+    <tbody className={failed ? 'failed' : undefined}>
+      {rows.map((r, k) => (
+        <tr key={r.i} className={r.verdict}>
+          {k === 0 && (
+            <>
+              <th scope="rowgroup" rowSpan={rows.length} className="photo-name">
+                <button type="button" className="link" onClick={() => open(item.id)}>
+                  {item.path}
+                </button>
+                {item.labelledBy && item.labelledBy !== 'hand' && <span className="quiet"> Labels: {LABELLED_WORD[item.labelledBy]}.</span>}
+              </th>
+              <td rowSpan={rows.length} className="run">
+                <strong className={failed ? 'alert' : undefined}>{r.run}</strong>
+                {r.runWhy.map((f) => (
+                  <span key={f} className={failed ? 'why' : 'why quiet'}>
+                    {f}
+                  </span>
+                ))}
+              </td>
+              <td rowSpan={rows.length} className="num">
+                {gap(r)}
+              </td>
+            </>
+          )}
+          <td className="tube">{r.label}</td>
+          <td>
+            <img src={item.crops?.[r.i]} alt="" loading="lazy" />
+          </td>
+          <td className="num place">{place(r)}</td>
+          <td className={`call ${r.call}`}>{CALL_WORD[r.call]}</td>
+          <td className="why">{r.why}</td>
+          <td>
+            <select
+              aria-label={`Your result for tube ${r.label} of ${item.path}`}
+              value={r.own ?? ''}
+              // "—" over a result from a file is a result of its own: none, whatever the file says.
+              onChange={(e) => void batch.typeOwn(item, r.label, (e.target.value as Own) || (filed.has(typedKey(item, r.label)) ? 'none' : undefined))}
+            >
+              <option value="">—</option>
+              <option value="pos">Positive</option>
+              <option value="neg">Negative</option>
+            </select>
+            <span className="printonly">{r.own && OWN_WORD[r.own]}</span>
+          </td>
+          <td className="verdict">{r.conflict ? 'Your results differ: see the import report' : r.verdict && VERDICT_WORD[r.verdict]}</td>
+        </tr>
+      ))}
+    </tbody>
+  )
+})
 
 /** What became of each kind of line, in the order the report gives them: the ones that need a look first. */
 const FATES: Fate[] = ['conflict', 'no-photo', 'no-tube', 'unreadable', 'by-name', 'not-read', 'replaced', 'control', 'compared']
 
 /**
  * The import report: every line of every results file loaded, counted by what became of it, the first few of
- * each kind shown with their line numbers, and all of them in the download. Nothing is left out unsaid.
+ * each kind shown with their line numbers, and all of them in the download. Printed, it lists every line that
+ * wasn't used. Nothing is left out unsaid.
  */
 function Report({ lines, files }: { lines: Line[]; files: string[] }) {
   const of = (f: Fate) => lines.filter((l) => l.fate === f)
   const at = (l: Line) => `${files.length > 1 ? `${l.from} ` : ''}line ${l.line}`
+  const unused = FATES.filter((f) => f !== 'compared' && f !== 'by-name').flatMap(of)
   return (
-    <div className="report noprint" role="status" aria-label="Import report">
+    <div className="report" role="status" aria-label="Import report">
       <h3>
         Your results: {plural(lines.length, 'line')} loaded from {files.join(', ')}
       </h3>
@@ -353,7 +351,33 @@ function Report({ lines, files }: { lines: Line[]; files: string[] }) {
           )
         })}
       </ul>
-      <button type="button" onClick={() => download(`pathoscan-import-report-${today()}.csv`, reportCsv(lines))}>
+      {unused.length > 0 && (
+        <table className="unused">
+          <caption>Every line not used</caption>
+          <thead>
+            <tr>
+              {['Line', 'File', 'Tube', 'Result', 'What happened', 'Why'].map((h) => (
+                <th key={h} scope="col">
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {unused.map((l) => (
+              <tr key={`${l.from}|${l.line}`}>
+                <td>{at(l)}</td>
+                <td>{l.file}</td>
+                <td>{l.tube}</td>
+                <td>{l.result}</td>
+                <td>{FATE_WORD[l.fate]}</td>
+                <td>{l.why}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <button type="button" className="noprint" onClick={() => download(`pathoscan-import-report-${today()}.csv`, reportCsv(lines))}>
         Download the import report (CSV)
       </button>
     </div>
