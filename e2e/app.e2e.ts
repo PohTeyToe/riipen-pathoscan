@@ -720,7 +720,7 @@ test.describe('on a 1280 x 720 laptop', () => {
  * the app has made its store, as the Runs list showing proves: opened first from here, the database would be made
  * with no table for the app to find.
  */
-function storeRaw(page: Page, run: { id: string }) {
+function storeRaw(page: Page, run: { id: string; [field: string]: unknown }) {
   return page.evaluate(
     (run) =>
       new Promise((done, fail) => {
@@ -773,27 +773,28 @@ test('a run saved mid-guide by the 8-step app opens on its cool-down, each timer
   await page.getByRole('button', { name: 'Back' }).click()
   await expect(page.getByRole('heading', { name: 'Run the test', exact: true })).toBeVisible()
   await expect(page.getByRole('timer')).toHaveText("Time's up")
-  // Timers that ran out 10 and 70 minutes before the run was opened don't ring.
+  // Its timers ran out 10 and 70 minutes ago, but the app that saved it set no alarm for them, so none rings.
   await expect(page.getByRole('button', { name: /Stop alarm/ })).toHaveCount(0)
 })
 
-/** What the page's stand-in phone did: sound, buzz, notifications and screen wake locks (fakePhone). */
+/** What the page's stand-in phone did: sound, buzz and screen wake locks (fakePhone). */
 interface PhoneLog {
   /** Alarm sounds playing now, and ever started. */
   playing: number
   started: number
+  /** Silent sounds a sample long started, as a tap that lets the page's sound play starts one for older iPhones. */
+  blips: number
   /** The loudest sample of the last alarm sound started, from 0 to 1. */
   peak: number
   /** The state of each sound the page made, in order: running, suspended or closed. */
   sound: string[]
   /** Each call to navigator.vibrate, its pattern. */
   buzzes: unknown[]
-  /** The step each time the page asked to show notifications, by the heading on screen then. */
-  asks: string[]
-  notifications: { title: string; body?: string }[]
-  /** Screen wake locks held now. */
+  /** Screen wake locks held now, and asks for one not yet answered (`slowLock`). */
   locks: number
+  asking: number
 }
+
 const phoneLog = (page: Page) =>
   page.evaluate(() => {
     const w = window as unknown as { phone: PhoneLog; sounds: BaseAudioContext[] }
@@ -801,22 +802,23 @@ const phoneLog = (page: Page) =>
   })
 
 /**
- * A phone's sound, buzz, notifications and wake lock, stood in for so a test can see what the alarm did. Sound
- * plays as browsers allow it: a page's sound starts paused, and plays only once a tap on the page has let it,
- * which a reload undoes. Notifications are asked for, never yet answered, and are allowed once asked; on an
- * iPhone in Safari there are none, as there. With `wakeLock` false, the browser can't keep the screen on, and
- * `dropLocks()` lets go of the locks held, as a phone low on battery does. With `audio` false, the page keeps its
- * real sound, watched. With `broken`, the buzz, the wake lock and the notification ask throw when called.
+ * A phone's sound, buzz and wake lock, stood in for so a test can see what the alarm did. Sound plays as browsers
+ * allow it: a page's sound starts paused, and plays only once a tap on the page has let it, which a reload undoes.
+ * A click alone counts as a tap: a screen reader's activation is only a click. With `locked`, no tap lets it play.
+ * With `wakeLock` false, the browser can't keep the screen on; `dropLocks()` lets go of the locks held, as a phone
+ * low on battery does; with `slowLock`, each ask for a lock waits for `grantLocks()`. With `audio` false, the page
+ * keeps its real sound, and `heard()` is the loudest of what reached its speaker lately. With `broken`, the buzz and
+ * the wake lock throw when called.
  */
-async function fakePhone(page: Page, { wakeLock = true, audio = true, broken = false } = {}) {
+async function fakePhone(page: Page, { wakeLock = true, slowLock = false, audio = true, locked = false, broken = false } = {}) {
   await page.addInitScript(
-    ({ wakeLock, audio, broken }) => {
-      const phone = { playing: 0, started: 0, peak: 0, buzzes: [] as unknown[], asks: [] as string[], notifications: [] as unknown[], locks: 0 }
+    ({ wakeLock, slowLock, audio, locked, broken }) => {
+      const phone = { playing: 0, started: 0, blips: 0, peak: 0, buzzes: [] as unknown[], locks: 0, asking: 0 }
       const sounds: { state: string }[] = []
       Object.assign(window, { phone, sounds })
       const peak = (data: Float32Array) => data.reduce((most, v) => Math.max(most, Math.abs(v)), 0)
       let tapped = false
-      for (const e of ['pointerdown', 'pointerup', 'keydown']) addEventListener(e, (ev) => ev.isTrusted && (tapped = true), true)
+      for (const e of ['pointerdown', 'pointerup', 'keydown', 'click']) addEventListener(e, (ev) => (ev.isTrusted || e === 'click') && (tapped = !locked), true)
       if (audio) {
         class FakeAudio extends EventTarget {
           state: AudioContextState = 'suspended'
@@ -852,6 +854,7 @@ async function fakePhone(page: Page, { wakeLock = true, audio = true, broken = f
               connect() {},
               start() {
                 if (this.loop) (phone.playing++, phone.started++, (phone.peak = peak(this.buffer!.getChannelData())))
+                else phone.blips++
               },
               stop() {
                 if (this.loop) phone.playing--
@@ -861,27 +864,42 @@ async function fakePhone(page: Page, { wakeLock = true, audio = true, broken = f
         }
         Object.assign(window, { AudioContext: FakeAudio })
       } else {
+        // The real sound, but its speaker (destination) is a gain on the way to the real one, through an analyser.
         const Real = AudioContext
-        Object.assign(window, {
-          AudioContext: class extends Real {
-            constructor(options?: AudioContextOptions) {
-              super(options)
-              sounds.push(this)
-            }
-          },
-        })
-        const start = AudioBufferSourceNode.prototype.start
-        AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode, ...at: [number?, number?, number?]) {
-          if (this.loop) (phone.started++, (phone.peak = peak(this.buffer!.getChannelData(0))), Object.assign(window, { tone: this.buffer }))
-          return start.apply(this, at)
+        const speakers = new WeakMap<AudioContext, GainNode>()
+        const ears: AnalyserNode[] = []
+        class Heard extends Real {
+          constructor(options?: AudioContextOptions) {
+            super(options)
+            sounds.push(this)
+            const speaker = new GainNode(this)
+            const ear = new AnalyserNode(this, { fftSize: 32768 })
+            speaker.connect(ear).connect(super.destination)
+            speakers.set(this, speaker)
+            ears.push(ear)
+          }
+          get destination(): AudioDestinationNode {
+            return speakers.get(this) as unknown as AudioDestinationNode
+          }
         }
+        const heard = () =>
+          Math.max(
+            0,
+            ...ears.map((ear) => {
+              const data = new Float32Array(ear.fftSize)
+              ear.getFloatTimeDomainData(data)
+              return peak(data)
+            }),
+          )
+        Object.assign(window, { AudioContext: Heard, heard })
       }
       const broke = () => {
         throw new TypeError('This phone broke it.')
       }
       Object.defineProperty(Navigator.prototype, 'vibrate', { configurable: true, value: broken ? broke : (p: unknown) => (phone.buzzes.push(p), true) })
       if (wakeLock) {
-        const held = new Set<EventTarget>()
+        const held = new Set<EventTarget & { release(): Promise<void> }>()
+        const waiting: (() => void)[] = []
         class Lock extends EventTarget {
           released = false
           async release() {
@@ -892,45 +910,44 @@ async function fakePhone(page: Page, { wakeLock = true, audio = true, broken = f
             this.dispatchEvent(new Event('release'))
           }
         }
-        Object.assign(window, { dropLocks: () => [...held].forEach((l) => void (l as Lock).release()) })
+        const take = () => {
+          const lock = new Lock()
+          held.add(lock)
+          phone.locks++
+          return lock
+        }
+        Object.assign(window, {
+          dropLocks: () => [...held].forEach((l) => void l.release()),
+          grantLocks: () => waiting.splice(0).forEach((grant) => grant()),
+        })
         Object.defineProperty(Navigator.prototype, 'wakeLock', {
           configurable: true,
           get: () => ({
             request: broken
               ? broke
-              : async () => {
-                  const lock = new Lock()
-                  held.add(lock)
-                  phone.locks++
-                  return lock
-                },
+              : () =>
+                  slowLock
+                    ? new Promise((done) => (phone.asking++, waiting.push(() => (phone.asking--, done(take())))))
+                    : Promise.resolve(take()),
           }),
         })
       } else delete (Navigator.prototype as { wakeLock?: unknown }).wakeLock
-      if (typeof Notification !== 'undefined') {
-        let permission: NotificationPermission = 'default'
-        Object.defineProperty(Notification, 'permission', { configurable: true, get: () => permission })
-        Notification.requestPermission = broken
-          ? broke
-          : async () => {
-              phone.asks.push(document.querySelector('main h1')?.textContent ?? '')
-              return (permission = 'granted')
-            }
-        ServiceWorkerRegistration.prototype.showNotification = async (title: string, options?: NotificationOptions) => void phone.notifications.push({ title, body: options?.body })
-      }
     },
-    { wakeLock, audio, broken },
+    { wakeLock, slowLock, audio, locked, broken },
   )
 }
 
+/** The alarm over the screen, and its Stop button. */
+const panel = (page: Page) => page.locator('.alarm')
 const stopAlarm = (page: Page) => page.getByRole('button', { name: /Stop alarm/ })
 /** Taps Stop alarm once it takes a tap: a second after it shows, so a double tap never stops the alarm after it. */
 const stopNow = async (page: Page) => (await arm(page), await stopAlarm(page).click())
 
-/** The line under a step's own timer, and what it says on every screen of the run when the grower must act. */
+/** The line under a step's own timer; what any screen of the run says while a timer runs and the grower must act. */
 const KEEP = 'Stay on this run. It rings at 0:00.'
 const TAP = 'Tap here so the timer can ring.'
 const SET = "Set your phone's alarm too."
+const tapHere = (page: Page) => page.getByRole('button', { name: TAP })
 
 /** A new run on its timer step 2, the 20-minute warm-up, with the page's clock in hand and the step's buttons armed. */
 async function toWarmUp(page: Page, field: string) {
@@ -948,8 +965,16 @@ async function startTimer(page: Page) {
   await expect(page.getByRole('button', { name: 'Done' })).toBeVisible()
 }
 
+/** On to the next step, once its button takes a tap. */
+async function done(page: Page, next: number) {
+  await arm(page)
+  await page.getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByText(`Step ${next} of ${steps}`)).toBeVisible()
+}
+
 /** The run as stored, its steps typed. */
-const runNow = async (page: Page) => (await storedRun(page, runId(page))) as { id: string; schema: number; steps: Record<string, { done: boolean; timerStartedAt?: number; alarmStopped?: boolean }> }
+type Stored = { id: string; schema: number; steps: Record<string, { done: boolean; timerStartedAt?: number; alarm?: string }> }
+const runNow = async (page: Page) => (await storedRun(page, runId(page))) as Stored
 
 /** Saves `run` as another tab would, while this page is out of view, then brings the page back. */
 async function savedElsewhere<R extends { id: string }>(page: Page, run: R) {
@@ -958,28 +983,37 @@ async function savedElsewhere<R extends { id: string }>(page: Page, run: R) {
   await setVisible(page, true)
 }
 
-test('a timer rings in the app at zero, with sound and a buzz, on the step the grower is on, until a tap stops it, and never again', async ({ page }) => {
+/** Moves the phone's clock by `ms` with the page out of view, as a phone asleep or a clock set by hand: no timer of the page fires. */
+async function clockMoved(page: Page, ms: number, { reload = false } = {}) {
+  await setVisible(page, false)
+  await page.clock.setSystemTime((await page.evaluate(() => Date.now())) + ms)
+  if (reload) await page.reload()
+  else await setVisible(page, true)
+}
+
+test('a timer rings in the app at zero, with sound and a buzz, on the step the grower is on, until Stop, and never again', async ({ page }) => {
   await fakePhone(page)
   await toWarmUp(page, 'Alarm')
   await expect(page.getByText(KEEP)).toBeVisible()
   await startTimer(page)
   await expect(page.getByText(KEEP)).toBeVisible()
-  // The screen stays on while the timer runs.
+  // The screen stays on while the timer runs, and the tap on Start timer let the sound play, with a silent sound
+  // started in that tap for older iPhones.
   await expect.poll(async () => (await phoneLog(page)).locks).toBe(1)
+  expect(await phoneLog(page)).toMatchObject({ sound: ['running'] })
+  expect((await phoneLog(page)).blips).toBeGreaterThan(0)
   // The grower carries on with the next step while the PathoBox warms up. With nothing to do so it rings, the
   // step says nothing of it, and fits the screen as it did.
-  await arm(page)
-  await page.getByRole('button', { name: 'Done' }).click()
-  await expect(page.getByText(`Step 3 of ${steps}`)).toBeVisible()
+  await done(page, 3)
   await expect(page.getByRole('main').locator('.note')).toHaveCount(0)
 
   await page.clock.runFor('19:50')
-  await expect(stopAlarm(page)).toHaveCount(0)
+  await expect(panel(page)).toHaveCount(0)
   expect((await phoneLog(page)).started).toBe(0)
   await page.clock.runFor(15_000)
-  await expect(stopAlarm(page)).toBeVisible()
-  await expect(stopAlarm(page)).toContainText("Time's up")
-  await expect(stopAlarm(page)).toContainText('Warm up the PathoBox')
+  await expect(panel(page)).toContainText("Time's up")
+  await expect(panel(page)).toContainText('Warm up the PathoBox')
+  await expect(panel(page)).not.toContainText('ago')
   let log = await phoneLog(page)
   // A sound that is heard: playing, and not silence.
   expect(log).toMatchObject({ playing: 1, started: 1, sound: ['running'] })
@@ -994,7 +1028,7 @@ test('a timer rings in the app at zero, with sound and a buzz, on the step the g
   expect(log.buzzes.length).toBeGreaterThan(buzzes + 100)
 
   await stopNow(page)
-  await expect(stopAlarm(page)).toHaveCount(0)
+  await expect(panel(page)).toHaveCount(0)
   await expect(page.getByText(`Step 3 of ${steps}`)).toBeVisible()
   // Nothing left to ring: no sound, no buzz, no wake lock, and the page's sound put to rest.
   log = await phoneLog(page)
@@ -1016,24 +1050,50 @@ test('a timer rings in the app at zero, with sound and a buzz, on the step the g
   await page.reload()
   await expect(page.getByText(`Step 2 of ${steps}`)).toBeVisible()
   await page.clock.runFor(5_000)
-  await expect(stopAlarm(page)).toHaveCount(0)
+  await expect(panel(page)).toHaveCount(0)
   expect((await phoneLog(page)).started).toBe(0)
-  expect((await runNow(page)).steps.preheat).toMatchObject({ alarmStopped: true })
+  expect((await runNow(page)).steps.preheat).toMatchObject({ alarm: 'stopped' })
 })
 
-test('after a reload, every screen of a run with a timer running asks for a tap so it can ring, the Photo screen too, and after the tap it rings, oldest first', async ({ page }) => {
+test('the alarm holds the screen: Stop is disabled for its first second, then has focus; Tab never leaves it, and Escape never closes it', async ({ page }) => {
+  await fakePhone(page)
+  await toWarmUp(page, 'Modal')
+  await startTimer(page)
+  await page.clock.runFor('20:00')
+  await expect(stopAlarm(page)).toBeVisible()
+  await expect(stopAlarm(page)).toBeDisabled()
+  await arm(page)
+  await expect(stopAlarm(page)).toBeEnabled()
+  await expect(stopAlarm(page)).toBeFocused()
+  // Nothing behind the alarm takes focus: the Runs link and the step's buttons are out of reach.
+  const outside = () => page.evaluate(() => !!document.activeElement?.closest('.screen'))
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('Tab')
+    expect(await outside(), `Tab ${i + 1} reached the page behind the alarm`).toBe(false)
+  }
+  for (let i = 0; i < 2; i++) await page.keyboard.press('Escape')
+  await expect(panel(page)).toBeVisible()
+  await expect(stopAlarm(page)).toBeVisible()
+  expect(page.url()).toContain('#/run/')
+  await stopAlarm(page).click()
+  await expect(panel(page)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Done' })).toBeVisible()
+})
+
+test('after a reload, every screen of a run with a timer running has a button to tap so it can ring, the Photo screen too; a click alone on it lets the sound play, and the timers ring oldest first', async ({ page }) => {
   await fakePhone(page)
   await toWarmUp(page, 'Reload')
   await startTimer(page)
-  await arm(page)
-  await page.getByRole('button', { name: 'Done' }).click()
-  await expect(page.getByText(`Step 3 of ${steps}`)).toBeVisible()
+  await done(page, 3)
   await page.reload()
   await expect(page.getByText(`Step 3 of ${steps}`)).toBeVisible()
-  await expect(page.getByText(TAP)).toBeVisible()
-  await page.getByText(TAP).click()
-  await expect(page.getByText(TAP)).toHaveCount(0)
-  expect((await phoneLog(page)).sound).toEqual(['running'])
+  await expect(tapHere(page)).toBeVisible()
+  // A screen reader's activation is a click with no press before it: that lets the sound play too, in the same
+  // way as Start timer, with the silent sound for older iPhones.
+  const blips = (await phoneLog(page)).blips
+  await tapHere(page).dispatchEvent('click')
+  await expect(tapHere(page)).toHaveCount(0)
+  expect(await phoneLog(page)).toMatchObject({ sound: ['running'], blips: blips + 1 })
 
   // On through the guide, starting its other timers, to the Photo screen.
   for (let i = 3; i <= steps; i++) {
@@ -1048,46 +1108,210 @@ test('after a reload, every screen of a run with a timer running asks for a tap 
   await expect(page.getByRole('heading', { name: 'Take photo', exact: true })).toBeVisible()
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Take photo', exact: true })).toBeVisible()
-  await expect(page.getByText(TAP)).toBeVisible()
-  await page.getByText(TAP).click()
-  await expect(page.getByText(TAP)).toHaveCount(0)
+  await tapHere(page).click()
+  await expect(tapHere(page)).toHaveCount(0)
 
-  // The 5-minute cool-down runs out first, then the warm-up: each rings in turn, oldest first.
+  // The 5-minute cool-down runs out first, then the warm-up: each shows in turn, oldest first, and the beep goes
+  // on from one to the next until the last is stopped.
   await page.clock.runFor('20:00')
-  await expect(stopAlarm(page)).toContainText('Cool the tubes')
+  await expect(panel(page)).toContainText('Cool the tubes')
   expect(await phoneLog(page)).toMatchObject({ playing: 1, started: 1, sound: ['running'] })
   await stopNow(page)
-  await expect(stopAlarm(page)).toContainText('Warm up the PathoBox')
+  await expect(panel(page)).toContainText('Warm up the PathoBox')
+  expect(await phoneLog(page)).toMatchObject({ playing: 1, started: 1 })
   await stopNow(page)
-  await expect(stopAlarm(page)).toHaveCount(0)
-  expect(await phoneLog(page)).toMatchObject({ playing: 0, started: 2 })
+  await expect(panel(page)).toHaveCount(0)
+  expect(await phoneLog(page)).toMatchObject({ playing: 0, started: 1 })
 })
 
-test("where the browser can't keep the screen on, a timer step says to set the phone's alarm too", async ({ page }) => {
-  await fakePhone(page, { wakeLock: false })
-  await toWarmUp(page, 'No wake lock')
-  await expect(page.getByText(SET)).toBeVisible()
+test('a page the phone discarded, back three minutes after zero, shows the alarm and rings; 30 minutes after zero it goes quiet and says how long ago; a run saved before alarms never shows one', async ({ page }) => {
+  await fakePhone(page)
+  await toWarmUp(page, 'Discarded')
   await startTimer(page)
-  await expect(page.getByText(SET)).toBeVisible()
-  await expect(page.getByText(KEEP)).toHaveCount(0)
+  await done(page, 3)
+  // Out of view, the page is discarded: none of its timers run, and it comes back as a reload, 23 minutes on.
+  await clockMoved(page, 23 * 60_000, { reload: true })
+  await expect(panel(page)).toContainText('Warm up the PathoBox')
+  await expect(panel(page)).not.toContainText('ago')
+  // It rings: the sound is started, to be heard once a tap lets the page play, and the phone buzzes now.
+  let log = await phoneLog(page)
+  expect(log).toMatchObject({ playing: 1, started: 1 })
+  expect(log.buzzes.length).toBeGreaterThan(0)
+
+  // Unstopped, it rings on until 30 minutes after zero, then the panel stays, silent, and says when it ran out.
+  await page.clock.runFor('26:50')
+  expect(await phoneLog(page)).toMatchObject({ playing: 1, started: 1 })
+  await page.clock.runFor(15_000)
+  await expect(panel(page)).toContainText('Ran out 30 minutes ago.')
+  log = await phoneLog(page)
+  expect(log).toMatchObject({ playing: 0, started: 1 })
+  expect(log.buzzes.at(-1)).toBe(0)
+  await stopNow(page)
+  await expect(panel(page)).toHaveCount(0)
+  await expect(page.getByText(`Step 3 of ${steps}`)).toBeVisible()
+
+  // A run opened long after its timer ran out shows the panel alone, saying how long ago.
+  const run = await runNow(page)
+  const now = await page.evaluate(() => Date.now())
+  const before = await phoneLog(page)
+  await storeRaw(page, { ...run, id: 'opened-late', steps: { ...run.steps, preheat: { ...run.steps.preheat, timerStartedAt: now - 80 * 60_000, alarm: 'set' } } })
+  await page.goto('/app.html#/run/opened-late')
+  await expect(panel(page)).toContainText('Ran out 1 hour ago.')
+  await page.clock.runFor(3_000)
+  log = await phoneLog(page)
+  expect(log).toMatchObject({ playing: 0, started: before.started })
+  expect(log.buzzes).toHaveLength(before.buzzes.length)
+  await stopNow(page)
+  await expect(panel(page)).toHaveCount(0)
+  expect((await storedRun(page, 'opened-late')).steps).toMatchObject({ preheat: { alarm: 'stopped' } })
+
+  // Saved by the app before alarms: its timer ran out, but nothing was ever set to ring for it.
+  const { alarm: _, ...unset } = run.steps.preheat
+  await storeRaw(page, { ...run, id: 'saved-before-alarms', steps: { ...run.steps, preheat: { ...unset, timerStartedAt: now - 25 * 60_000 } } })
+  await page.goto('/app.html#/run/saved-before-alarms')
+  await expect(page.getByText(`Step 3 of ${steps}`)).toBeVisible()
+  await page.clock.runFor(3_000)
+  await expect(panel(page)).toHaveCount(0)
 })
 
-test("a screen wake lock the phone lets go of with the run in view, as on low battery, turns the line to the phone's alarm, and back in view it is taken again", async ({ page }) => {
+test('a timer started after the phone clock moved back rings at its zero; once stopped, the clock moved back again shows it finished, with no promise to ring', async ({ page }) => {
+  await fakePhone(page)
+  await toWarmUp(page, 'Clock back')
+  await clockMoved(page, -60 * 60_000)
+  await arm(page)
+  await startTimer(page)
+  await page.clock.runFor('20:00')
+  await expect(panel(page)).toContainText('Warm up the PathoBox')
+  expect(await phoneLog(page)).toMatchObject({ playing: 1, started: 1 })
+  await stopNow(page)
+  await expect(panel(page)).toHaveCount(0)
+  await clockMoved(page, -60 * 60_000)
+  await expect(page.getByRole('timer')).toHaveText("Time's up")
+  await expect(page.getByText(KEEP)).toHaveCount(0)
+  await page.clock.runFor(5_000)
+  await expect(panel(page)).toHaveCount(0)
+  expect((await phoneLog(page)).started).toBe(1)
+})
+
+test('an alarm stopped in another tab stops in this one at once, though this one is out of view', async ({ page, context }) => {
+  await fakePhone(page)
+  await toWarmUp(page, 'Two tabs')
+  await startTimer(page)
+  const other = await context.newPage()
+  await fakePhone(other)
+  await other.goto(page.url())
+  await expect(other.getByText(`Step 2 of ${steps}`)).toBeVisible()
+  await other.getByText(TAP).click()
+  await setVisible(page, false)
+  await page.clock.runFor('20:00')
+  await expect(panel(other)).toBeVisible()
+  await expect(panel(page)).toBeVisible()
+  expect(await phoneLog(page)).toMatchObject({ playing: 1 })
+  await stopNow(other)
+  await expect(panel(other)).toHaveCount(0)
+  // No return to view here: the other tab's word is enough.
+  await expect(panel(page)).toHaveCount(0)
+  expect(await phoneLog(page)).toMatchObject({ playing: 0, started: 1 })
+  await other.close()
+})
+
+test('a wake lock asked for once stays the only one however the page goes out of view and back while it is on its way, and leaving the run lets it go', async ({ page }) => {
+  await fakePhone(page, { slowLock: true })
+  await toWarmUp(page, 'Slow lock')
+  await startTimer(page)
+  const grant = () => page.evaluate(() => (window as unknown as { grantLocks: () => void }).grantLocks())
+  await expect.poll(async () => (await phoneLog(page)).asking).toBe(1)
+  await setVisible(page, false)
+  await setVisible(page, true)
+  await grant()
+  await expect.poll(async () => (await phoneLog(page)).locks).toBe(1)
+  expect((await phoneLog(page)).asking).toBe(0)
+  // Out of view, the lock goes. One asked for on the way back, granted only once out of view again, is let go of.
+  await setVisible(page, false)
+  await expect.poll(async () => (await phoneLog(page)).locks).toBe(0)
+  await setVisible(page, true)
+  await setVisible(page, false)
+  await grant()
+  await expect.poll(async () => (await phoneLog(page)).asking).toBe(0)
+  await expect.poll(async () => (await phoneLog(page)).locks).toBe(0)
+  await setVisible(page, true)
+  await expect.poll(async () => (await phoneLog(page)).asking).toBe(1)
+  await grant()
+  await expect.poll(async () => (await phoneLog(page)).locks).toBe(1)
+  await page.getByRole('link', { name: '‹ Runs' }).click()
+  await expect(page.getByRole('link', { name: 'New run' })).toBeVisible()
+  await expect.poll(async () => (await phoneLog(page)).locks).toBe(0)
+})
+
+test("a wake lock the phone lets go of, as on low battery, puts the phone's alarm line on whatever step is up, and back in view it is taken again", async ({ page }) => {
   await fakePhone(page)
   await toWarmUp(page, 'Low battery')
   await startTimer(page)
   await expect(page.getByText(KEEP)).toBeVisible()
   await expect.poll(async () => (await phoneLog(page)).locks).toBe(1)
+  await done(page, 3)
+  await expect(page.getByRole('main').locator('.note')).toHaveCount(0)
   await page.evaluate(() => (window as unknown as { dropLocks: () => void }).dropLocks())
   await expect(page.getByText(SET)).toBeVisible()
-  await expect(page.getByText(KEEP)).toHaveCount(0)
   await setVisible(page, false)
   await setVisible(page, true)
-  await expect(page.getByText(KEEP)).toBeVisible()
+  await expect(page.getByText(SET)).toHaveCount(0)
   await expect.poll(async () => (await phoneLog(page)).locks).toBe(1)
+  await arm(page)
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect(page.getByText(KEEP)).toBeVisible()
 })
 
-test('a phone whose buzz, wake lock and notification ask throw still starts the timer, rings at zero and stops', async ({ page }) => {
+test("where the browser can't keep the screen on, the phone's alarm line shows on every step while a timer runs", async ({ page }) => {
+  await fakePhone(page, { wakeLock: false })
+  await toWarmUp(page, 'No wake lock')
+  await expect(page.getByText(KEEP)).toBeVisible()
+  await startTimer(page)
+  await expect(page.getByText(SET)).toBeVisible()
+  await expect(page.getByText(KEEP)).toHaveCount(0)
+  await done(page, 3)
+  await expect(page.getByText(SET)).toBeVisible()
+})
+
+for (const [line, options] of [
+  [SET, { wakeLock: false }],
+  [TAP, { locked: true }],
+] as const)
+  test(`while a timer runs, "${line}" shows on every screen of the run, and every guide step still fits a 360 x 740 and a 375 x 667 phone, the Photo screen and the result keep their place`, async ({ page }) => {
+    test.setTimeout(180_000)
+    await fakePhone(page, options)
+    await page.goto('/app.html')
+    await newRun(page, 'Line')
+    await walkGuide(page, async (at) => {
+      for (const [width, height] of [
+        [360, 740],
+        [375, 667],
+      ]) {
+        await page.setViewportSize({ width, height })
+        await checkStep(page, `${at}, ${width} x ${height}`, { fits: true })
+        if (!/^step [12]$/.test(at)) await expect(page.getByText(line), `${at}, ${width} x ${height}`).toBeInViewport({ ratio: 1 })
+      }
+    })
+    const photo = syntheticPhoto('row', { seed: 12 })
+    for (const stage of ['before the photo', 'rings', 'result']) {
+      if (stage === 'rings') await page.locator('input[type=file]').setInputFiles(photo.file)
+      if (stage === 'result') await label(page, photo)
+      for (const [width, height] of [
+        [360, 740],
+        [375, 667],
+      ]) {
+        await page.setViewportSize({ width, height })
+        const at = `${stage}, ${width} x ${height}`
+        await expect(page.getByText(line), at).toBeVisible()
+        await expect(page.getByRole('heading', { level: 1 }), at).toBeInViewport({ ratio: 1 })
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${at}: the page scrolls sideways`).toBeLessThanOrEqual(0)
+        if (stage === 'before the photo') expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), `${at}: the page scrolls`).toBeLessThanOrEqual(0)
+        if (stage === 'rings') await expect(page.getByRole('button', { name: 'Continue' }), at).toBeInViewport({ ratio: 1 })
+      }
+    }
+  })
+
+test('a phone whose buzz and wake lock throw still starts the timer, rings at zero and stops', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   await fakePhone(page, { broken: true })
@@ -1096,10 +1320,10 @@ test('a phone whose buzz, wake lock and notification ask throw still starts the 
   // No wake lock to be had, so the phone's own alarm too.
   await expect(page.getByText(SET)).toBeVisible()
   await page.clock.runFor('20:00')
-  await expect(stopAlarm(page)).toContainText('Warm up the PathoBox')
+  await expect(panel(page)).toContainText('Warm up the PathoBox')
   expect(await phoneLog(page)).toMatchObject({ playing: 1, started: 1, sound: ['running'] })
   await stopNow(page)
-  await expect(stopAlarm(page)).toHaveCount(0)
+  await expect(panel(page)).toHaveCount(0)
   await expect(page.getByRole('timer')).toHaveText("Time's up")
   expect(await phoneLog(page)).toMatchObject({ playing: 0, started: 1 })
   expect(errors).toEqual([])
@@ -1112,100 +1336,78 @@ test('back in view after the phone held the page past zero, the timer shows the 
   await page.clock.runFor('10:00')
   expect(await secondsLeft(page)).toBeLessThanOrEqual(10 * 60)
   // Out of view for 23 minutes, the page held all that time: its clock jumps, and none of its timers fire.
-  await setVisible(page, false)
-  await page.clock.setSystemTime((await page.evaluate(() => Date.now())) + 23 * 60_000)
-  await setVisible(page, true)
+  await clockMoved(page, 23 * 60_000)
   await expect(page.getByRole('timer')).toHaveText("Time's up")
-  await expect(stopAlarm(page)).toContainText('Warm up the PathoBox')
+  await expect(panel(page)).toContainText('Warm up the PathoBox')
   expect(await phoneLog(page)).toMatchObject({ playing: 1, started: 1 })
 })
 
-test('two timers that run out close together each ring in turn, however long the first rings, and a double tap on Stop stops only the first', async ({ page }) => {
+test('two timers that run out close together each show in turn, ringing on from one to the next however long the first rang, and a double tap on Stop stops only the first', async ({ page }) => {
   await fakePhone(page)
   await toWarmUp(page, 'Two timers')
   await startTimer(page)
   // The oil step's 30 minutes, as started 10 minutes before the warm-up, less 30 seconds: they run out 30 seconds apart.
   const run = await runNow(page)
-  run.steps.oil = { done: false, timerStartedAt: run.steps.preheat.timerStartedAt! - 10 * 60_000 + 30_000 }
+  run.steps.oil = { done: false, timerStartedAt: run.steps.preheat.timerStartedAt! - 10 * 60_000 + 30_000, alarm: 'set' }
   await savedElsewhere(page, run)
   await page.clock.runFor('20:00')
-  await expect(stopAlarm(page)).toContainText('Warm up the PathoBox')
+  await expect(panel(page)).toContainText('Warm up the PathoBox')
   await page.clock.runFor('03:00')
-  await expect(stopAlarm(page)).toContainText('Warm up the PathoBox')
+  await expect(panel(page)).toContainText('Warm up the PathoBox')
   await arm(page)
   await stopAlarm(page).dblclick()
-  await expect(stopAlarm(page)).toContainText('Run the test')
-  expect(await phoneLog(page)).toMatchObject({ playing: 1, started: 2 })
+  await expect(panel(page)).toContainText('Run the test')
+  expect(await phoneLog(page)).toMatchObject({ playing: 1, started: 1 })
   await stopNow(page)
-  await expect(stopAlarm(page)).toHaveCount(0)
-  expect(await phoneLog(page)).toMatchObject({ playing: 0, started: 2 })
-  expect((await runNow(page)).steps).toMatchObject({ preheat: { alarmStopped: true }, oil: { alarmStopped: true } })
+  await expect(panel(page)).toHaveCount(0)
+  expect(await phoneLog(page)).toMatchObject({ playing: 0, started: 1 })
+  expect((await runNow(page)).steps).toMatchObject({ preheat: { alarm: 'stopped' }, oil: { alarm: 'stopped' } })
 })
 
-test('an alarm stopped in another tab stops here once the page is back in view, and so does one on a run only a newer app can open', async ({ page }) => {
+test('an alarm stopped in a run saved elsewhere stops here once the page is back in view, and so does one on a run only a newer app can open', async ({ page }) => {
   await fakePhone(page)
   await toWarmUp(page, 'Other tab')
   await startTimer(page)
   await page.clock.runFor('20:00')
-  await expect(stopAlarm(page)).toBeVisible()
+  await expect(panel(page)).toBeVisible()
   const run = await runNow(page)
-  run.steps.preheat.alarmStopped = true
+  run.steps.preheat.alarm = 'stopped'
   await savedElsewhere(page, run)
-  await expect(stopAlarm(page)).toHaveCount(0)
+  await expect(panel(page)).toHaveCount(0)
   await expect(page.getByRole('timer')).toHaveText("Time's up")
   expect(await phoneLog(page)).toMatchObject({ playing: 0, started: 1 })
 
   // Another tab started the oil step's 30 minutes long enough ago that they run out now: that rings here.
-  run.steps.oil = { done: false, timerStartedAt: (await page.evaluate(() => Date.now())) - 30 * 60_000 }
+  run.steps.oil = { done: false, timerStartedAt: (await page.evaluate(() => Date.now())) - 30 * 60_000, alarm: 'set' }
   await savedElsewhere(page, run)
-  await expect(stopAlarm(page)).toContainText('Run the test')
+  await expect(panel(page)).toContainText('Run the test')
   expect(await phoneLog(page)).toMatchObject({ playing: 1, started: 2 })
   // Then a newer app saves the run: this one can't show it, so it can't ring for it either.
   await savedElsewhere(page, { ...run, schema: run.schema + 1 })
   await expect(page.getByText('Reload to open this run.')).toBeVisible()
-  await expect(stopAlarm(page)).toHaveCount(0)
+  await expect(panel(page)).toHaveCount(0)
   expect(await phoneLog(page)).toMatchObject({ playing: 0, started: 2 })
 })
 
-test("the page's own sound plays a real beep at zero, rests once stopped and closes as the run is left; notifications are asked for only at Start timer, never on an iPhone, and shown at zero out of view", async ({ page }) => {
+test("the page's own sound sends a loud beep to its speaker at zero, rests once stopped and closes as the run is left", async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   await fakePhone(page, { audio: false })
-  await toWarmUp(page, 'Notify')
-  await page.evaluate(() => navigator.serviceWorker.ready)
-  expect((await phoneLog(page)).asks).toEqual([])
+  await toWarmUp(page, 'Beep')
   await startTimer(page)
-  const iphone = browserName(page) === 'webkit'
-  expect((await phoneLog(page)).asks).toEqual(iphone ? [] : ['Warm up the PathoBox'])
   await expect.poll(async () => (await phoneLog(page)).sound).toEqual(['running'])
-
-  // Out of view at zero: a notification, where the page can still run, as in another tab on a laptop.
-  await setVisible(page, false)
+  const heard = () => page.evaluate(() => (window as unknown as { heard: () => number }).heard())
+  expect(await heard()).toBe(0)
   await page.clock.runFor('20:00')
-  await expect.poll(async () => (await phoneLog(page)).notifications).toEqual(iphone ? [] : [{ title: "Time's up", body: 'Warm up the PathoBox' }])
-  await setVisible(page, true)
   await expect(stopAlarm(page)).toBeVisible()
-  // The beep, made by the page's own sound and played back by the browser, is loud, not silence.
-  const log = await phoneLog(page)
-  expect(log).toMatchObject({ started: 1, sound: ['running'] })
-  expect(log.peak).toBeGreaterThan(0.2)
-  const heard = await page.evaluate(async () => {
-    const tone = (window as unknown as { tone: AudioBuffer }).tone
-    const offline = new OfflineAudioContext(1, tone.length, tone.sampleRate)
-    const play = offline.createBufferSource()
-    play.buffer = tone
-    play.connect(offline.destination)
-    play.start()
-    return (await offline.startRendering()).getChannelData(0).reduce((most, v) => Math.max(most, Math.abs(v)), 0)
-  })
-  expect(heard).toBeGreaterThan(0.2)
+  // What reaches the speaker, as the browser plays it: the sound's own clock is real time, so this waits on it.
+  await expect.poll(heard, { timeout: 10_000 }).toBeGreaterThan(0.2)
   await stopNow(page)
-  await expect(stopAlarm(page)).toHaveCount(0)
+  await expect(panel(page)).toHaveCount(0)
   await expect.poll(async () => (await phoneLog(page)).sound).toEqual(['suspended'])
   await page.getByRole('link', { name: '‹ Runs' }).click()
   await expect(page.getByRole('link', { name: 'New run' })).toBeVisible()
   await expect.poll(async () => (await phoneLog(page)).sound).toEqual(['closed'])
-  expect((await phoneLog(page)).asks).toHaveLength(iphone ? 0 : 1)
   expect(errors).toEqual([])
 })
 
