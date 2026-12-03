@@ -5,15 +5,26 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/archivo/wdth.css'
 import '../app/app.css'
 import './bulk.css'
-import { Batch, Db } from './batch'
 import { Bulk } from './Bulk'
+import { start } from './start'
 import { work } from './work'
 
-const batch = new Batch(new Db(), work)
-void batch.load()
-
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <Bulk batch={batch} />
-  </StrictMode>,
+const root = createRoot(document.getElementById('root')!)
+void start(work).then((got) =>
+  root.render(
+    <StrictMode>
+      {'refused' in got ? (
+        <main className="bulk stopped">
+          <h1>
+            <span className="brand">PathoScan</span> Bulk reader
+          </h1>
+          <p className="alert" role="alert">
+            {got.refused}
+          </p>
+        </main>
+      ) : (
+        <Bulk batch={got} />
+      )}
+    </StrictMode>,
+  ),
 )

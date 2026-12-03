@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type DragEvent } from 'react'
 import type { Added, Batch } from './batch'
 import { Label, statusLine } from './Label'
-import { commonFolder, runWord, type Item } from './model'
+import { Pick } from './Pick'
+import { commonFolder, PHOTO_EXT, runWord, type Item } from './model'
 import { Table } from './Table'
 
 /** A file a browser may open as a photo. Hidden files (.DS_Store, ._IMG_1.jpg) and others are left out. */
-export const isPhoto = (f: File) => !f.name.startsWith('.') && (f.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|tiff?|heic|heif|avif)$/i.test(f.name))
+export const isPhoto = (f: File) => !f.name.startsWith('.') && (f.type.startsWith('image/') || PHOTO_EXT.test(f.name))
 
 /**
  * The files dropped, folders opened all the way down, each with its path inside what was dropped. A file the
@@ -38,8 +39,7 @@ const asAdded = (files: File[] | Added[]): Added[] => files.map((f) => (f instan
 
 /** The words for where a photo is, in the queue. */
 function where(item: Item, inHand: ReadonlySet<string>) {
-  if (item.status === 'waiting') return inHand.has(item.id) ? 'Waiting to open' : 'Add it again to open it'
-  if (item.status === 'preparing') return 'Opening…'
+  if (item.status === 'waiting') return inHand.has(item.id) ? 'Waiting to open' : item.error ? 'Kept copy gone: add it again' : 'Add it again to open it'
   if (item.status === 'label') return 'To label'
   if (item.status === 'read') return item.read?.status === 'failed' ? runWord(item.read, item.roles!) : 'Read'
   return statusLine(item)
@@ -59,9 +59,10 @@ export function Bulk({ batch }: { batch: Batch }) {
       const all = asAdded(files)
       const photos = all.filter((a) => isPhoto(a.file))
       void navigator.storage?.persist?.()
-      const { added, again } = await batch.add(photos)
+      const got = await batch.add(photos)
+      if (!got) return
+      const { added, again, known } = got
       const skipped = all.length - photos.length
-      const known = photos.length - added - again
       setNote(
         [
           `Added ${added} photo${added === 1 ? '' : 's'}.`,
@@ -113,22 +114,21 @@ export function Bulk({ batch }: { batch: Batch }) {
   const folder = commonFolder(items.map((i) => i.path))
   const count = (...s: Item['status'][]) => items.filter((i) => s.includes(i.status)).length
   const waiting = items.filter((i) => i.status === 'waiting')
-  const lost = waiting.filter((i) => !inHand.has(i.id)).length
-  const opening = waiting.length - lost + count('preparing')
-  const opened = items.length - waiting.length - count('preparing')
+  const lost = waiting.filter((i) => !inHand.has(i.id))
+  const gone = lost.filter((i) => i.error).length
+  const opening = waiting.length - lost.length
+  const opened = items.length - waiting.length
   const reading = count('reading')
   const read = count('read')
 
   const picker = (
     <div className="add">
-      <label className="button">
+      <Pick multiple accept="image/*" onFiles={(f) => void add(f)}>
         Choose photos
-        <input type="file" multiple accept="image/*" onChange={(e) => (void add([...(e.target.files ?? [])]), (e.target.value = ''))} />
-      </label>
-      <label className="button">
+      </Pick>
+      <Pick folder onFiles={(f) => void add(f)}>
         Choose a folder
-        <input type="file" ref={(el) => el?.setAttribute('webkitdirectory', '')} onChange={(e) => (void add([...(e.target.files ?? [])]), (e.target.value = ''))} />
-      </label>
+      </Pick>
     </div>
   )
 
@@ -188,10 +188,19 @@ export function Bulk({ batch }: { batch: Batch }) {
           </button>
         </p>
       )}
-      {lost > 0 && (
+      {state.failed && (
+        <div className="alert failed" role="alert">
+          <p>{state.failed}</p>
+          <button type="button" onClick={() => batch.retry()}>
+            Try again
+          </button>
+        </div>
+      )}
+      {lost.length > 0 && (
         <p className="alert lost">
-          {lost} photo{lost === 1 ? ' was' : 's were'} not opened before the page closed. Add the same photos or folder again to open {lost === 1 ? 'it' : 'them'}; the
-          rest stay as they are.
+          {lost.length - gone > 0 && `${lost.length - gone} photo${lost.length - gone === 1 ? ' was' : 's were'} not opened before the page closed. `}
+          {gone > 0 && `${gone} photo${gone === 1 ? "'s kept copy is" : "s' kept copies are"} gone from this browser's storage, with ${gone === 1 ? 'its' : 'their'} labels and reading. `}
+          Add the same photos or folder again to open {lost.length === 1 ? 'it' : 'them'}; the rest stay as they are.
         </p>
       )}
 

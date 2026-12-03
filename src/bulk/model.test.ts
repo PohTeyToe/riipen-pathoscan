@@ -3,18 +3,23 @@ import type { Region } from '../lib/find'
 import { makeRun, photograph } from '../lib/synth'
 import { findRings, readTubes, ROLES } from '../app/reader'
 import {
+  browserOf,
   commonFolder,
+  confirmOffer,
   differences,
-  loadResults,
-  matchFile,
-  ownByPhoto,
+  fileMatcher,
+  judge,
+  offerFrom,
   ownResult,
   parseCsv,
+  readResults,
+  reportCsv,
   rowsOf,
   sameLayout,
   summarise,
   tableCsv,
   tubeLabel,
+  type Import,
   type Item,
 } from './model'
 
@@ -38,74 +43,157 @@ describe('tube labels and results as a lab may write them', () => {
     for (const [s, l] of [['1', '1'], ['08', '8'], ['S3', '3'], ['Sample 4', '4'], ['tube #5', '5'], ['T6', '6']]) expect(tubeLabel(s), s).toBe(l)
     for (const s of ['9', '0', 'A1', '', 'sample']) expect(tubeLabel(s), s).toBeUndefined()
   })
-  it('reads Positive and Negative, and leaves anything else unread', () => {
-    for (const s of ['Positive', 'pos', '+', 'yes', 'Yellow', 'orange', 'Detected', '1']) expect(ownResult(s), s).toBe('pos')
-    for (const s of ['Negative', 'NEG', '-', 'no', 'pink', 'Not detected', 'ND', '0']) expect(ownResult(s), s).toBe('neg')
-    for (const s of ['', 'maybe', 'inconclusive', '?']) expect(ownResult(s), s).toBeUndefined()
+  it('reads Positive and Negative in their few usual spellings, and leaves anything else unread', () => {
+    for (const s of ['Positive', 'pos', '+', 'Yellow', 'Detected', "'+"]) expect(ownResult(s), s).toBe('pos')
+    for (const s of ['Negative', 'NEG', '-', '−', 'pink', 'Not detected']) expect(ownResult(s), s).toBe('neg')
+    for (const s of ['', 'maybe', 'inconclusive', '?', '1', '0', 'yes', 'no', 'Held']) expect(ownResult(s), s).toBeUndefined()
   })
 })
 
 describe('a results CSV', () => {
-  it('splits on commas, semicolons or tabs, keeps quoted commas and quotes, and drops a BOM and blank lines', () => {
-    expect(parseCsv('\uFEFFa,b,c\r\n"x, y","say ""hi""",3\r\n\r\n')).toEqual([
-      ['a', 'b', 'c'],
-      ['x, y', 'say "hi"', '3'],
+  it('splits on the delimiter given, keeps quoted commas, quotes and line breaks, drops a BOM and blank lines, and keeps the line each row starts on', () => {
+    expect(parseCsv('\uFEFF\r\na,b,c\r\n"x, y","say ""hi""\nthere",3\r\n\r\nz,,\r\n', ',')).toEqual([
+      { line: 2, cells: ['a', 'b', 'c'] },
+      { line: 3, cells: ['x, y', 'say "hi"\nthere', '3'] },
+      { line: 6, cells: ['z', '', ''] },
     ])
-    expect(parseCsv('a;b;c\n1;2,5;3')).toEqual([
-      ['a', 'b', 'c'],
-      ['1', '2,5', '3'],
-    ])
-    expect(parseCsv('a\tb\tc\n1\t2\t3')).toEqual([
-      ['a', 'b', 'c'],
-      ['1', '2', '3'],
+    expect(parseCsv('a;b\r1;2,5', ';')).toEqual([
+      { line: 1, cells: ['a', 'b'] },
+      { line: 2, cells: ['1', '2,5'] },
     ])
   })
-  it('finds its columns by their headings, in any order, and says which lines it left out and why', () => {
-    const got = loadResults('Result,Photo file,Tube\nPositive,IMG_1.jpg,3\nneg,IMG_1.jpg,POS\n,IMG_2.jpg,1\nPositive,IMG_2.jpg,11\nmaybe,IMG_2.jpg,2\nPositive,,2\n')
-    expect(got.rows).toEqual([
-      { file: 'IMG_1.jpg', tube: '3', result: 'pos' },
-      { file: 'IMG_1.jpg', tube: '+', result: 'neg' },
-    ])
-    expect(got.skipped).toEqual([
-      { line: 4, why: 'no result' },
-      { line: 5, why: `"11" isn't a tube label (+, −, or 1 to 8)` },
-      { line: 6, why: `"maybe" isn't Positive or Negative` },
-      { line: 7, why: 'no file name' },
+
+  it('finds its columns by their headings, in any order, split on commas, semicolons or tabs, a blank line or two before them', () => {
+    for (const d of [',', ';', '\t']) {
+      const text = ['', '', ['Tube', 'Your result', 'File'].join(d), ['3', 'Positive', 'IMG_1.jpg'].join(d)].join('\n')
+      expect(readResults(text, 'ours.csv'), JSON.stringify(d)).toEqual({ name: 'ours.csv', rows: [{ line: 4, file: 'IMG_1.jpg', tube: '3', result: 'pos' }], bad: [] })
+    }
+  })
+
+  it('says which lines it can\'t use and why, with the line numbers the file has, blank lines and all', () => {
+    const got = readResults('photo,TUBE,result\nIMG_1.jpg,3,Positive\n\nIMG_1.jpg,POS,neg\nIMG_2.jpg,1,\n"IMG_2.jpg",11,Positive\nIMG_2.jpg,2,maybe\n,2,Positive\n', 'ours.csv')
+    expect(got).toEqual({
+      name: 'ours.csv',
+      rows: [
+        { line: 2, file: 'IMG_1.jpg', tube: '3', result: 'pos' },
+        { line: 4, file: 'IMG_1.jpg', tube: '+', result: 'neg' },
+      ],
+      bad: [
+        { line: 5, file: 'IMG_2.jpg', tube: '1', result: '', why: 'No result.' },
+        { line: 6, file: 'IMG_2.jpg', tube: '11', result: 'Positive', why: `"11" isn't a tube: +, −, or 1 to 8.` },
+        { line: 7, file: 'IMG_2.jpg', tube: '2', result: 'maybe', why: `"maybe" isn't Positive or Negative.` },
+        { line: 8, file: '', tube: '2', result: 'Positive', why: 'No file name.' },
+      ],
+    })
+  })
+
+  it("loads a table downloaded from this page by its \"Your result\" column, never the reader's call", () => {
+    const { roles, rings, read } = readPhoto(0)
+    const rows = rowsOf(item('a.png', { roles, rings, read }), { '1': 'pos', '2': 'neg' })
+    // The reader called sample 1 Negative: their positive, missed.
+    expect(rows[2].call).toBe('neg')
+    const got = readResults(tableCsv(rows), 'table.csv')
+    expect('rows' in got && got.rows).toEqual([
+      { line: 4, file: 'a.png', tube: '1', result: 'pos' },
+      { line: 5, file: 'a.png', tube: '2', result: 'neg' },
     ])
   })
-  it('with no headings, takes the first three columns as file, tube and result', () => {
-    expect(loadResults('IMG_1.jpg,1,Positive\nIMG_1.jpg,2,Negative').rows).toEqual([
-      { file: 'IMG_1.jpg', tube: '1', result: 'pos' },
-      { file: 'IMG_1.jpg', tube: '2', result: 'neg' },
-    ])
+
+  it('refuses a file without the three headings, or with two columns that could be one', () => {
+    expect(readResults('IMG_1.jpg,1,Positive\nIMG_1.jpg,2,Negative', 'ours.csv')).toEqual({ error: 'The first line of ours.csv must name its columns: File, Tube and Your result.' })
+    expect(readResults('File,Tube,Reader call\na,1,Positive', 'ours.csv')).toEqual({ error: 'The first line of ours.csv must name its columns: File, Tube and Your result.' })
+    expect(readResults('File,Tube,Result,Lab result\na,1,Positive,Negative', 'ours.csv')).toEqual({ error: 'ours.csv has 2 columns that could be the same one: "Result" and "Lab result". Keep one of them.' })
+    expect(readResults('\n\n', 'ours.csv')).toEqual({ error: 'ours.csv has nothing in it.' })
   })
 })
 
-describe('which photo a recorded file name means', () => {
-  const items = [item('run 1/IMG_1.JPG'), item('run 2/IMG_1.jpg'), item('run 2/IMG_2.jpg'), item('IMG_3.png')]
-  it('is the photo with that path, else that file name, else that name less its extension, case aside', () => {
-    expect(matchFile(items, 'run 1\\img_1.jpg')).toBe(items[0])
-    expect(matchFile(items, './run 2/IMG_1.jpg')).toBe(items[1])
-    expect(matchFile(items, 'IMG_2.jpg')).toBe(items[2])
-    expect(matchFile(items, 'img_3')).toBe(items[3])
-    expect(matchFile(items, 'IMG_3.jpg')).toBe(items[3])
+describe('which photo a file name in a results file means', () => {
+  const items = [item('run 1/IMG_1.JPG'), item('run 2/IMG_1.jpg'), item('run 2/IMG_2.jpg'), item('IMG_3.png'), item('trial/run1/a.png')]
+  const match = fileMatcher(items)
+  const hit = (file: string) => {
+    const m = match(file)
+    return 'miss' in m ? m.miss : [m.item.path, m.by]
+  }
+
+  it('is the photo whose path agrees on every folder both give, case and slashes aside', () => {
+    expect(hit('run 1\\img_1.jpg')).toEqual(['run 1/IMG_1.JPG', 'path'])
+    expect(hit('./run 2/IMG_1.jpg')).toEqual(['run 2/IMG_1.jpg', 'path'])
+    expect(hit('run1/a.png')).toEqual(['trial/run1/a.png', 'path'])
+    expect(hit('C:\\lab\\trial\\run1\\a.png')).toEqual(['trial/run1/a.png', 'path'])
+    expect(hit('IMG_3.png')).toEqual(['IMG_3.png', 'path'])
   })
-  it('is none when two photos share the name, and none when no photo has it', () => {
-    expect(matchFile(items, 'IMG_1.jpg')).toBe('two')
-    expect(matchFile(items, 'IMG_9.jpg')).toBe('none')
+
+  it('is no photo for another folder or another extension, and says what is here', () => {
+    expect(hit('run2/a.png')).toBe('No photo here has this path. trial/run1/a.png has its name.')
+    expect(hit('other/run1/a.png')).toBe('No photo here has this path. trial/run1/a.png has its name.')
+    expect(hit('a.jpg')).toBe('No photo here has this name.')
+    expect(hit('IMG_3.jpg')).toBe('No photo here has this name.')
+    expect(hit('IMG_9.jpg')).toBe('No photo here has this name.')
+    // A photo added without its folder can't be matched by a path.
+    expect(hit('run 3/IMG_3.png')).toBe('No photo here has this path. IMG_3.png has its name.')
   })
-  it('gives each photo its results by tube, the later of two for the same tube, and lists those that match no photo', () => {
-    const { by, unmatched } = ownByPhoto(items, [
-      { file: 'IMG_2.jpg', tube: '1', result: 'pos' },
-      { file: 'run 2/IMG_2.jpg', tube: '1', result: 'neg' },
-      { file: 'IMG_1.jpg', tube: '2', result: 'pos' },
-      { file: 'IMG_9.jpg', tube: '+', result: 'pos' },
+
+  it('matches a bare name only to the one photo that has it, "by file name only" when the photo has folders or no extension was given', () => {
+    expect(hit('IMG_2.jpg')).toEqual(['run 2/IMG_2.jpg', 'name'])
+    expect(hit('img_3')).toEqual(['IMG_3.png', 'name'])
+    expect(hit('IMG_1.jpg')).toBe('2 photos here have this name. Give its folder too.')
+    expect(hit('IMG_1')).toBe('2 photos here have this name. Give its folder too.')
+  })
+})
+
+describe('the import report', () => {
+  const full = readPhoto(0)
+  const items = [
+    item('run1/a.png', { roles: full.roles, rings: full.rings, read: full.read }),
+    // Read as a run of one sample: only the roles matter here.
+    item('run1/b.png', { roles: ROLES.slice(0, 3), read: full.read }),
+    item('run1/c.png', { status: 'label' }),
+  ]
+  const imp = (name: string, rows: [number, string, string, 'pos' | 'neg'][], bad: Import['bad'] = []): Import => ({ name, rows: rows.map(([line, file, tube, result]) => ({ line, file, tube, result })), bad })
+
+  it('gives every line what became of it, and compares only lines for one photo, a tube its run has, with no other line differing', () => {
+    const imports = [
+      imp(
+        'ours.csv',
+        [
+          [2, 'run1/a.png', '1', 'pos'],
+          [3, 'a.png', '2', 'neg'],
+          [4, 'run1/a.png', '3', 'pos'],
+          [5, 'A.PNG', '3', 'neg'], // the same tube by another name, another result
+          [6, 'run1/b.png', '8', 'pos'], // b's run has one sample
+          [7, 'run1/b.png', '+', 'pos'],
+          [8, 'run2/a.png', '4', 'pos'],
+          [9, 'run1/c.png', '1', 'pos'],
+          [10, 'a.png', '5', 'neg'],
+        ],
+        [{ line: 11, file: 'a.png', tube: '6', result: 'maybe', why: `"maybe" isn't Positive or Negative.` }],
+      ),
+      imp('more.csv', [[2, 'run1/a.png', '1', 'pos']]),
+    ]
+    const { by, lines } = judge(items, imports, { 'run1/a.png|1|1|5': 'pos' })
+    expect(lines.map((l) => [l.from, l.line, l.fate, l.why])).toEqual([
+      ['ours.csv', 2, 'compared', ''],
+      ['ours.csv', 3, 'by-name', 'Matched to run1/a.png by its file name only.'],
+      ['ours.csv', 4, 'conflict', 'Lines 4 and 5 give this tube different results. None is used.'],
+      ['ours.csv', 5, 'conflict', 'Lines 4 and 5 give this tube different results. None is used.'],
+      ['ours.csv', 6, 'no-tube', "That photo's run has 1 sample."],
+      ['ours.csv', 7, 'control', 'Controls are never compared.'],
+      ['ours.csv', 8, 'no-photo', 'No photo here has this path. run1/a.png has its name.'],
+      ['ours.csv', 9, 'not-read', "That photo isn't read yet."],
+      ['ours.csv', 10, 'replaced', 'A result picked on the page replaces it.'],
+      ['ours.csv', 11, 'unreadable', `"maybe" isn't Positive or Negative.`],
+      ['more.csv', 2, 'compared', ''],
     ])
-    expect(by.get(items[2].id)).toEqual({ '1': 'neg' })
-    expect(unmatched.map((u) => [u.file, u.why])).toEqual([
-      ['IMG_1.jpg', 'two'],
-      ['IMG_9.jpg', 'none'],
-    ])
+    expect(by.get(items[0].id)).toEqual({ '1': 'pos', '2': 'neg', '3': 'conflict', '5': 'pos' })
+    expect(by.get(items[1].id)).toBeUndefined()
+    // A conflicting tube is in the table with neither result, said to differ.
+    const rows = rowsOf(items[0], by.get(items[0].id))
+    expect(rows[4]).toMatchObject({ label: '3', own: undefined, conflict: true, verdict: undefined })
+  })
+
+  it('downloads as a CSV of every line', () => {
+    const { lines } = judge(items, [imp('ours.csv', [[2, 'run1/a.png', '+', 'pos']])], {})
+    expect(reportCsv(lines)).toBe('\uFEFFResults file,Line,File,Tube,Result,What happened,Why,Photo\r\nours.csv,2,run1/a.png,POS,Positive,"A control, not compared",Controls are never compared.,run1/a.png\r\n')
   })
 })
 
@@ -181,15 +269,15 @@ describe('the table as a CSV', () => {
   it('has a BOM, a header, a row per tube with POS and NEG for the controls, and keeps a file name from running as a formula', () => {
     const { roles, rings, read } = readPhoto(0)
     const rows = rowsOf(item('=cmd.jpg', { roles, rings, read, labelledBy: 'layout' }), { '1': 'pos' })
-    const csv = tableCsv(rows, { version: '2', build: 'abc1234' })
-    expect(csv.startsWith('\uFEFFFile,Tube,Place between controls (%),Reader call,Why held,Gap between controls (degrees),Run,Run notes,Your result,Comparison,Labels given,Reader version,Build\r\n')).toBe(true)
+    const csv = tableCsv(rows.map((r) => ({ ...r, item: { ...r.item, readBy: { reader: '2', build: 'abc1234', browser: 'Firefox 140.0' } } })))
+    expect(csv.startsWith('\uFEFFFile,Tube,Place between controls (%),Reader call,Why held,Gap between controls (degrees),Run,Run notes,Your result,Comparison,Labels given,Reader version,Build,Browser\r\n')).toBe(true)
     const lines = csv.slice(1).trimEnd().split('\r\n')
     expect(lines).toHaveLength(11)
     expect(lines[1].split(',').slice(0, 2)).toEqual(["'=cmd.jpg", 'POS'])
     expect(lines[2].split(',')[1]).toBe('NEG')
     expect(lines[3]).toContain(",Positive,")
-    expect(lines[3]).toContain("As the last photo's, checked")
-    expect(lines[3].endsWith(',2,abc1234')).toBe(true)
+    expect(lines[3]).toContain("As the last photo's, + confirmed")
+    expect(lines[3].endsWith(',2,abc1234,Firefox 140.0')).toBe(true)
   })
 })
 
@@ -228,11 +316,54 @@ describe('"same layout as the last photo"', () => {
     expect('order' in got && got.order).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
   })
 
-  it('labels by place alone: a rack turned round gets + where + was, whatever tube is there now, which is why the labels are only offered, + and − shown large, for a person to check', () => {
+  it('labels by place alone: a rack turned round gets + where + was, whatever tube is there now, which is why a person must confirm +', () => {
     const row = Array.from({ length: 10 }, (_, i) => disc(100 + i * 60, 100))
     // The same places, found right to left: + still goes to the leftmost ring.
     const got = sameLayout(row, [...row].reverse())
     expect('order' in got && got.order).toEqual([9, 8, 7, 6, 5, 4, 3, 2, 1, 0])
+  })
+
+  it('offers the last layout and the same turned round, and takes either only from a click on its +', () => {
+    // A row, and two rows of five: turned round, + goes to the far end, and the rest follow.
+    for (const layout of [Array.from({ length: 10 }, (_, i) => disc(100 + i * 60, 100)), last]) {
+      const offer = offerFrom(layout, layout)
+      expect('order' in offer && offer).toEqual({ order: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], turned: [9, 8, 7, 6, 5, 4, 3, 2, 1, 0] })
+      if (!('order' in offer)) return
+      expect(confirmOffer(offer, 0)).toEqual({ order: offer.order, by: 'layout' })
+      expect(confirmOffer(offer, 9)).toEqual({ order: offer.turned, by: 'turned' })
+      for (const k of [1, 2, 5, 8]) expect(confirmOffer(offer, k)).toBeUndefined()
+    }
+    // A layout that is not the same turned round offers no turned order.
+    const ell = [disc(100, 100), disc(160, 100), disc(220, 100), disc(100, 200)]
+    expect(offerFrom(ell, ell)).toEqual({ order: [0, 1, 2, 3] })
+  })
+
+  it("a rack turned round, its yellow and pink samples where the controls were, is read the right way round only once + is clicked where it now is", () => {
+    // Seed 0 photographed, then the row turned round: the tubes in reverse order along the same places.
+    const shot = photograph(makeRun(0))
+    const found = findRings(shot.img)
+    const rings = shot.tubes.map(([x, y]) => found.find((r) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1)!)
+    const turnedRings = [...rings].reverse() // label order on the turned rack: + at the far end
+    const offer = offerFrom(rings, rings)
+    expect('order' in offer).toBe(true)
+    if (!('order' in offer)) return
+    // The person clicks where + really is on the turned rack: the far end.
+    const yes = confirmOffer(offer, rings.indexOf(turnedRings[0]))
+    expect(yes?.by).toBe('turned')
+    expect(yes!.order.map((k) => rings[k])).toEqual(turnedRings)
+  })
+})
+
+describe('the browser that read a photo', () => {
+  it('is named with its version from its user agent', () => {
+    const ua = {
+      'Chrome 142.0.7444.59': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.7444.59 Safari/537.36',
+      'Edge 142.0.3595.53': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 Edg/142.0.3595.53',
+      'Firefox 145.0': 'Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0',
+      'Safari 26.1': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Safari/605.1.15',
+    }
+    for (const [name, s] of Object.entries(ua)) expect(browserOf(s)).toBe(name)
+    expect(browserOf('')).toBe('Unknown')
   })
 })
 

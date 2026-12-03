@@ -3,10 +3,7 @@ import type { Region } from '../lib/find'
 import { fixTap, LABELS, labelTap, MIN_TUBES, ROLES, tapInOrder, ZOOM, type Miss } from '../app/reader'
 import { Shot, type Ring } from '../app/Shot'
 import type { Batch } from './batch'
-import { CALL_WORD, runWord, sameLayout, type Item } from './model'
-
-/** How long labels offered from the last photo must be on screen before they can be accepted: a double Enter can't take them unseen. */
-export const LOOK_MS = 700
+import { CALL_WORD, confirmOffer, offerFrom, runWord, type Item, type Offer } from './model'
 
 /** What the page says after a click that changed nothing, and what to do instead. */
 export const missNote = (miss: Miss, stage: 'rings' | 'label', zoomed: boolean) => {
@@ -40,15 +37,24 @@ interface Props {
 /**
  * One photo: check the rings, then label the tubes in the order on the paper (+, −, then the samples), as the
  * field app's Photo screen does, with the same rules for a click (reader.ts). Roles come only from that order.
- * Where the rings sit as the last labelled photo's did, its labels are offered, drawn on the photo with the two
- * controls shown large, to be checked and accepted, or cleared and given by hand.
+ * Where the rings sit as the last labelled photo's did, its labels are offered, drawn on the photo, and a person
+ * confirms them by clicking the positive control: where the offer put +, or at the other end of a rack turned
+ * round. Any other click labels by hand. So labels are only ever taken from a click on the photo on show.
  */
 export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Props) {
+  // The photo, decoded before it is shown: nothing here can be done to a photo not yet on the screen.
   const [url, setUrl] = useState<string>()
   useEffect(() => {
     let live = true
     let made: string | undefined
-    void batch.photo(item.id).then((b) => live && b && setUrl((made = URL.createObjectURL(b))))
+    void batch.photo(item.id).then(async (b) => {
+      if (!live || !b) return
+      made = URL.createObjectURL(b)
+      const img = new Image()
+      img.src = made
+      await img.decode().catch(() => {})
+      if (live) setUrl(made)
+    })
     return () => {
       live = false
       if (made) URL.revokeObjectURL(made)
@@ -62,39 +68,29 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
   const [order, setOrder] = useState<number[]>([])
   const [miss, setMiss] = useState<Miss>()
   const [lastTap, setLastTap] = useState<[number, number]>()
-  /** Labels offered from the last photo: from which, the order, and from when they may be accepted; or why none were offered. */
-  const [offer, setOffer] = useState<{ from: Item; order: number[]; at: number } | { why: string }>()
-  const [now, setNow] = useState(0)
+  /** Labels offered from the last photo, and from which; or why none were offered; or a note once a click turned one down. */
+  const [offer, setOffer] = useState<(Offer & { from: Item }) | { why: string }>()
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus({ preventScroll: true }), [stage, item.id])
 
   const n = tubes.length
   const readable = n >= MIN_TUBES && n <= LABELS.length
   const samples = n - 2
-  const offered = offer && 'order' in offer && offer.order.length === order.length && offer.order.every((k, i) => order[i] === k) ? offer : undefined
-  const looking = offered && now < offered.at
-  useEffect(() => {
-    if (!offered) return
-    const t = setTimeout(() => setNow(Date.now()), Math.max(0, offered.at - Date.now()))
-    return () => clearTimeout(t)
-  }, [offered])
+  const offered = stage === 'label' && offer && 'order' in offer ? offer : undefined
 
   const change = (to: Region[]) => {
     setUndo([...undo, tubes])
     setTubes(to)
   }
   const toLabels = () => {
-    if (!readable) return
+    if (!readable || !url) return
     setMiss(undefined)
     setStage('label')
+    setOrder([])
     const last = batch.lastLabelled()
-    if (!last?.rings || last.id === item.id) return setOffer(undefined), setOrder([])
-    const layout = sameLayout(last.rings, tubes)
-    if ('order' in layout) {
-      setOffer({ from: last, order: layout.order, at: Date.now() + LOOK_MS })
-      setNow(Date.now())
-      setOrder(layout.order)
-    } else setOffer(layout), setOrder([])
+    if (!last?.rings || last.id === item.id) return setOffer(undefined)
+    const got = offerFrom(last.rings, tubes)
+    setOffer('why' in got ? { why: `Not labelled like the last photo: ${got.why}` } : { ...got, from: last })
   }
   const toRings = () => {
     setStage('rings')
@@ -102,15 +98,25 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
     setOffer(undefined)
     setMiss(undefined)
   }
-  const accept = () => {
-    if (stage !== 'label' || order.length !== n || (offered && Date.now() < offered.at)) return
+  const read = (to: number[], by: Item['labelledBy']) => {
     void batch.label(
       item.id,
-      order.map((k) => tubes[k]),
+      to.map((k) => tubes[k]),
       ROLES.slice(0, n),
-      offered ? 'layout' : 'hand',
+      by,
     )
     next()
+  }
+  const accept = () => {
+    if (stage === 'label' && !offered && order.length === n) read(order, 'hand')
+  }
+  /** A click on tube k, or on no tube (a miss), with labels offered: + confirmed, or labelling by hand from there. */
+  const answer = (k: number | Miss) => {
+    const yes = offered && typeof k === 'number' ? confirmOffer(offered, k) : undefined
+    if (yes) return read(yes.order, yes.by)
+    setOffer({ why: "That wasn't the tube the offer marked +, or the + of the same rack turned round, so the labels are yours to give: click the tubes in order." })
+    setMiss(typeof k === 'string' ? k : undefined)
+    setOrder(typeof k === 'number' ? [k] : [])
   }
   const back = () => {
     setMiss(undefined)
@@ -121,6 +127,7 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
     const w = item.width!
     setLastTap([x, y])
     const out = stage === 'rings' ? fixTap(tubes, item.found!, x, y, w, px) : labelTap(tubes, item.found!, order, x, y, w, px)
+    if (offered) return answer(typeof out === 'string' ? out : (out as number[])[0])
     setMiss(typeof out === 'string' ? out : undefined)
     if (typeof out === 'string') return
     if (stage === 'rings') change(out as Region[])
@@ -128,9 +135,11 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
   }
   const pick = (k: number) => {
     setMiss(undefined)
-    if (stage === 'rings') change(tubes.filter((_, j) => j !== k))
+    if (offered) answer(k)
+    else if (stage === 'rings') change(tubes.filter((_, j) => j !== k))
     else setOrder(tapInOrder(order, k))
   }
+  const clearLabels = () => (setOrder([]), setOffer(undefined), setMiss(undefined))
 
   // Keys, unless typing in a box or on a button a key would press anyway.
   const keys = useRef<(e: KeyboardEvent) => void>(undefined)
@@ -138,8 +147,6 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
     const t = e.target as HTMLElement
     if (t.closest?.('input, select, textarea') || e.altKey) return
     const k = e.key.toLowerCase()
-    // Enter held down repeats: only a fresh press reads, so labels offered can't be taken by holding it.
-    if (e.repeat && k === 'enter') return
     if ((e.ctrlKey || e.metaKey) && k === 'z' && editing) return e.preventDefault(), back()
     if (e.ctrlKey || e.metaKey) return
     if ((k === 'enter' || k === ' ') && t.closest?.('button, a, [role=group]')) return
@@ -147,7 +154,7 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
       enter: editing ? (stage === 'rings' ? toLabels : accept) : undefined,
       backspace: editing ? back : undefined,
       escape: editing && stage === 'label' ? toRings : undefined,
-      c: editing && stage === 'label' ? () => (setOrder([]), setMiss(undefined)) : undefined,
+      c: editing && stage === 'label' ? clearLabels : undefined,
       z: () => setZoomed(!zoomed),
       s: next,
       arrowright: next,
@@ -168,6 +175,10 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
 
   const rings: Ring[] = editing
     ? tubes.map((region, i) => {
+        if (offered) {
+          const label = LABELS[offered.order.indexOf(i)]
+          return { region, label, tone: label === '+' ? 'picked' : undefined, action: `Ring ${i + 1}, offered as ${label}: press if it is the positive control` }
+        }
         const label = stage === 'label' ? (LABELS[order.indexOf(i)] ?? '') : ''
         return {
           region,
@@ -183,14 +194,16 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
 
   const heading2 = !editing
     ? statusLine(item)
-    : stage === 'label'
+    : offered
+      ? 'Click the positive control (+)'
+      : stage === 'label'
       ? `${order.length} of ${n} labelled`
       : n === LABELS.length
         ? `${n} tubes`
         : `${n} of ${LABELS.length} tubes`
 
   return (
-    <section className="label" aria-label="Photo">
+    <section className={offered ? 'label offering' : 'label'} aria-label="Photo">
       <div className="stage">
         {url && item.width ? (
           <Shot
@@ -203,7 +216,7 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
             at={lastTap}
           />
         ) : (
-          <p className="wait">{item.status === 'error' ? item.error : 'Opening…'}</p>
+          <p className="wait">{item.error ?? 'Opening…'}</p>
         )}
       </div>
       <div className="panel">
@@ -220,19 +233,31 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
             Click the tubes in the order on the paper: +, −, then {samples === 1 ? '1' : `1 to ${samples}`}. Click a labelled tube to take its label off, and every label after it.
           </p>
         )}
-        {editing && stage === 'label' && offer && 'why' in offer && <p className="note quiet">Not labelled like the last photo: {offer.why}</p>}
+        {editing && stage === 'label' && offer && 'why' in offer && <p className="note quiet">{offer.why}</p>}
         {offered && (
           <div className="offer" role="status">
             <p>
-              <strong>Labelled like the last photo</strong> ({offered.from.name}). Check every label, above all + and −. If one is wrong, click it to relabel from there, or clear them (C).
+              <strong>Labels from the last photo</strong> ({offered.from.name}) are drawn on this one. To use them, click the positive control (+) on the photo, where it really is:
+            </p>
+            <ul>
+              <li>where the labels put +: the photo is read with them;</li>
+              {offered.turned && <li>at the other end, if the rack was turned round: the photo is read with them turned round too;</li>}
+              <li>anywhere else: that tube is +, and you label the rest by hand.</li>
+            </ul>
+            <p className="quiet">
+              Only the controls are checked this way. Samples in a different order with the controls in place can't be seen, so this works only if your sample numbers follow the rack's order.
             </p>
             <div className="controls">
-              {[0, 1].map((i) => (
-                <figure key={i}>
-                  <Crop url={url} region={tubes[order[i]]} item={item} />
-                  <figcaption>{i === 0 ? '+ positive control' : '− negative control'}</figcaption>
+              <figure>
+                <Crop url={url} region={tubes[offered.order[0]]} item={item} />
+                <figcaption>Offered as + positive control</figcaption>
+              </figure>
+              {offered.turned && (
+                <figure>
+                  <Crop url={url} region={tubes[offered.turned[0]]} item={item} />
+                  <figcaption>+ if the rack was turned round</figcaption>
                 </figure>
-              ))}
+              )}
             </div>
           </div>
         )}
@@ -243,7 +268,7 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
         <div className="buttons">
           {editing && stage === 'rings' && (
             <>
-              <button type="button" className="primary" disabled={!readable} onClick={toLabels} {...still}>
+              <button type="button" className="primary" disabled={!readable || !url} onClick={toLabels} {...still}>
                 Rings are right: label the tubes <kbd>Enter</kbd>
               </button>
               <button type="button" disabled={!undo.length} onClick={back} {...still}>
@@ -253,14 +278,16 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
           )}
           {editing && stage === 'label' && (
             <>
-              <button type="button" className="primary" disabled={order.length !== n || !!looking} onClick={accept} {...still}>
-                {offered ? 'Labels are right: read' : 'Read this photo'} <kbd>Enter</kbd>
-              </button>
+              {!offered && (
+                <button type="button" className="primary" disabled={order.length !== n} onClick={accept} {...still}>
+                  Read this photo <kbd>Enter</kbd>
+                </button>
+              )}
               <button type="button" disabled={!order.length} onClick={back} {...still}>
                 Take off the last label <kbd>Backspace</kbd>
               </button>
-              <button type="button" disabled={!order.length} onClick={() => (setOrder([]), setMiss(undefined))} {...still}>
-                Clear labels <kbd>C</kbd>
+              <button type="button" disabled={!order.length && !offered} onClick={clearLabels} {...still}>
+                {offered ? 'Label by hand' : 'Clear labels'} <kbd>C</kbd>
               </button>
               <button type="button" onClick={toRings} {...still}>
                 Back to the rings <kbd>Esc</kbd>
@@ -312,7 +339,7 @@ export function statusLine(item: Item) {
     case 'error':
       return "Couldn't open"
     default:
-      return 'Opening…'
+      return item.error ? 'Add it again' : 'Opening…'
   }
 }
 

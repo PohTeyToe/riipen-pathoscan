@@ -1,12 +1,17 @@
 // The batch: every photo added, kept in IndexedDB as it goes, and the one-at-a-time work of opening photos and
 // reading the labelled ones. Opening and reading are passed in (work.ts in the browser, fakes in the tests), so
 // the queue's rules are tested without a browser.
+//
+// Saving has one rule. One tab works on the batch at a time (start.ts holds a lock for the page's life). In that
+// tab every change goes through one queue, one at a time, each in one IndexedDB transaction, and the page shows a
+// change only once its transaction has committed. A write that fails changes nothing on screen, says what wasn't
+// saved and why, and stops the work in the background until Try again.
 
-import { clear, createStore, del, get, set, values, type UseStore } from 'idb-keyval'
 import type { Region } from '../lib/find'
 import type { RunRead } from '../lib/readers'
 import type { Role } from '../lib/synth'
-import { byPath, fileMatcher, type Item, type OwnRow } from './model'
+import { READER_VERSION } from '../app/run'
+import { browserOf, byPath, typedKey, type Import, type Item, type Own, type ReadBy, type Typed } from './model'
 
 export interface Work {
   /** Opens a photo as the app keeps it, and finds its tubes. */
@@ -21,60 +26,114 @@ export interface Added {
   path: string
 }
 
+const STORES = ['items', 'photos', 'results'] as const
+type Store = (typeof STORES)[number]
+/** One write: a value put under a key, a key deleted, or a store emptied. */
+export type Op = { put: Store; key: string; value: unknown } | { del: Store; key: string } | { clear: Store }
+
+const done = <T>(req: IDBRequest<T>) => new Promise<T>((ok, fail) => ((req.onsuccess = () => ok(req.result)), (req.onerror = () => fail(req.error))))
+
 /**
- * Its own databases, apart from the field app's: items, the kept photos, and the recorded results. A photo is
- * kept as its bytes and type, as the field app keeps one (WebKit refuses a Blob in a private tab). IndexedDB
- * stays on this computer: browsers don't sync it.
+ * The page's own database, apart from the field app's: items, the kept photos, and the lab's results, each a
+ * store, so one change to several is one transaction. A photo is kept as its bytes and type, as the field app
+ * keeps one (WebKit refuses a Blob in a private tab). IndexedDB stays on this computer: browsers don't sync it.
  */
 export class Db {
-  private items: UseStore
-  private photos: UseStore
-  private results: UseStore
-  constructor(prefix = 'pathoscan-bulk') {
-    this.items = createStore(prefix, 'items')
-    this.photos = createStore(`${prefix}-photos`, 'photos')
-    this.results = createStore(`${prefix}-results`, 'results')
+  private constructor(private db: IDBDatabase) {}
+
+  static open(name = 'pathoscan-bulk-reader'): Promise<Db> {
+    return new Promise((ok, fail) => {
+      const req = indexedDB.open(name, 1)
+      req.onupgradeneeded = () => STORES.forEach((s) => req.result.createObjectStore(s))
+      req.onsuccess = () => ok(new Db(req.result))
+      req.onerror = () => fail(req.error)
+      req.onblocked = () => fail(new Error('An older copy of this page in another tab is holding its storage open. Close it, then reload this page.'))
+    })
   }
-  all = () => values<Item>(this.items)
-  put = (item: Item) => set(item.id, item, this.items)
-  async putPhoto(id: string, jpeg: Blob) {
-    await set(id, { type: jpeg.type, bytes: await jpeg.arrayBuffer() }, this.photos)
+
+  /** Everything kept: the items, which photos are kept, and the lab's results. */
+  async load() {
+    const t = this.db.transaction(STORES, 'readonly')
+    const [items, photos, imports, typed] = await Promise.all([
+      done(t.objectStore('items').getAll() as IDBRequest<Item[]>),
+      done(t.objectStore('photos').getAllKeys()),
+      done(t.objectStore('results').get('imports') as IDBRequest<Import[] | undefined>),
+      done(t.objectStore('results').get('typed') as IDBRequest<Typed | undefined>),
+    ])
+    return { items, photos: new Set(photos as string[]), imports: imports ?? [], typed: typed ?? {} }
   }
+
   async photo(id: string) {
-    const p = await get<{ type: string; bytes: ArrayBuffer }>(id, this.photos)
+    const p = await done(this.db.transaction('photos').objectStore('photos').get(id) as IDBRequest<{ type: string; bytes: ArrayBuffer } | undefined>)
     return p && new Blob([p.bytes], { type: p.type })
   }
-  own = async () => (await get<OwnRow[]>('own', this.results)) ?? []
-  putOwn = (rows: OwnRow[]) => set('own', rows, this.results)
-  async drop(id: string) {
-    await Promise.all([del(id, this.items), del(id, this.photos)])
-  }
-  async clear() {
-    await Promise.all([clear(this.items), clear(this.photos), clear(this.results)])
+
+  /** The writes, all in one transaction: done once it commits, or failed with why. */
+  write(ops: Op[]): Promise<void> {
+    return new Promise((ok, fail) => {
+      const t = this.db.transaction(STORES, 'readwrite')
+      t.oncomplete = () => ok()
+      t.onabort = t.onerror = () => fail(t.error ?? new Error('The browser stopped the write.'))
+      try {
+        for (const op of ops)
+          if ('put' in op) t.objectStore(op.put).put(op.value, op.key)
+          else if ('del' in op) t.objectStore(op.del).delete(op.key)
+          else t.objectStore(op.clear).clear()
+      } catch (e) {
+        t.abort()
+        fail(e)
+      }
+    })
   }
 }
 
 export interface State {
   items: Item[]
-  own: OwnRow[]
+  /** The lab's results files, as loaded. */
+  imports: Import[]
+  /** Results picked on the page. */
+  typed: Typed
   /** False once Stop is pressed: no photo is opened until Go on. Labelled photos are still read. */
   running: boolean
   /** The photo being opened or read now. */
   busy?: string
   /** Photos added this session whose files are still in hand: only these can be opened. */
   inHand: ReadonlySet<string>
+  /** The last write that failed, in words: what wasn't saved, why, and what to do. Work stops until Try again. */
+  failed?: string
 }
 
 const OPEN_FAILED = "Couldn't open this photo. It may not be a photo this browser can show."
 const READ_FAILED = "Couldn't read this photo."
+/** Why a photo waits to be added again when its kept copy has gone from the browser's storage. */
+export const GONE = "This photo's kept copy is gone from the browser's storage, and its labels and reading with it. Add the photo again to open it."
+
+/** The browser's own reason for a failure, as it gave it. */
+export const said = (e: unknown) => {
+  const [name, message] = e instanceof Error || e instanceof DOMException ? [e.name, e.message.replace(/\.$/, '')] : ['Error', String(e)]
+  return `(The browser said: ${message ? `${name}: ${message}` : name}.)`
+}
+
+/** A failed write or read of storage in words: what went wrong (`lead`), what to do, and the browser's own reason. */
+export function failure(lead: string, e: unknown) {
+  const todo =
+    e instanceof DOMException && e.name === 'QuotaExceededError'
+      ? "This browser has no more room for the page's storage. Free some space on this computer's disk, or download the table and start over with fewer photos, then press Try again."
+      : 'Press Try again. If it fails again, download the table, then reload the page to see what is saved.'
+  return `${lead} ${todo} ${said(e)}`
+}
+
+/** The page's build: what read a photo is saved with it. */
+const BY: ReadBy = { reader: READER_VERSION, build: __APP_BUILD__, browser: browserOf(globalThis.navigator?.userAgent ?? '') }
 
 export class Batch {
-  private state: State = { items: [], own: [], running: true, inHand: new Set() }
+  private state: State = { items: [], imports: [], typed: {}, running: true, inHand: new Set() }
   private listeners = new Set<() => void>()
   private files = new Map<string, File>()
   private stop?: AbortController
   private looping = false
   private seq = 0
+  private queue: Promise<unknown> = Promise.resolve()
 
   constructor(
     private db: Db,
@@ -87,74 +146,115 @@ export class Batch {
     this.state = { ...this.state, ...patch }
     this.listeners.forEach((f) => f())
   }
-  private sorted = (items: Item[]) => [...items].sort((a, b) => a.seq - b.seq)
   item = (id: string) => this.state.items.find((i) => i.id === id)
+  /** The items with these put in, by id, in queue order. */
+  private withItems(...changed: Item[]) {
+    const ids = new Set(changed.map((i) => i.id))
+    return [...this.state.items.filter((i) => !ids.has(i.id)), ...changed].sort((a, b) => a.seq - b.seq)
+  }
+  private inHand = () => new Set(this.files.keys())
 
-  /** What was saved before. A photo that was being opened when the page closed waits to be added again. */
+  /**
+   * One change, in its turn after every change before it: `plan` sees the state as it is then and gives the
+   * writes, and what to show once they have committed (`then`, which reads the state afresh). A plan of
+   * undefined changes nothing. Gives what `then` gave, or undefined if the write failed (the page says so).
+   */
+  private change<T>(what: string, plan: () => { ops: Op[]; then: () => T } | undefined): Promise<T | undefined> {
+    const run = this.queue.then(async () => {
+      const p = plan()
+      if (!p) return undefined
+      try {
+        if (p.ops.length) await this.db.write(p.ops)
+      } catch (e) {
+        this.set({ failed: failure(`Couldn't save ${what}: it isn't kept, and the page shows things as they were before.`, e) })
+        return undefined
+      }
+      return p.then()
+    })
+    this.queue = run.catch(() => {})
+    return run
+  }
+  private putItems = (...items: Item[]): Op[] => items.map((i) => ({ put: 'items', key: i.id, value: i }))
+
+  /** What was saved before. A photo whose kept copy is gone waits to be added again, and says why. */
   async load() {
-    const [items, own] = await Promise.all([this.db.all(), this.db.own()])
-    const fixed = items.map((i): Item => (i.status === 'preparing' ? { ...i, status: 'waiting' } : i))
-    this.seq = Math.max(0, ...fixed.map((i) => i.seq)) + 1
-    this.set({ items: this.sorted(fixed), own })
+    const { items, photos, imports, typed } = await this.db.load()
+    this.seq = Math.max(0, ...items.map((i) => i.seq)) + 1
+    this.set({ items: items.sort((a, b) => a.seq - b.seq), imports, typed })
+    const gone = items.filter((i) => i.found && !photos.has(i.id))
+    if (gone.length) await this.lose(gone.map((i) => i.id))
     void this.loop()
   }
 
-  private async save(item: Item) {
-    this.set({ items: this.sorted([...this.state.items.filter((i) => i.id !== item.id), item]) })
-    await this.db.put(item)
+  /** Photos whose kept copy is gone: back to wait for their files, saying why. */
+  private lose(ids: string[]) {
+    return this.change('that some photos must be added again', () => {
+      const lost = ids.flatMap((id) => {
+        const i = this.item(id)
+        return i ? [{ id: i.id, path: i.path, name: i.name, seq: i.seq, status: 'waiting' as const, error: GONE }] : []
+      })
+      return { ops: this.putItems(...lost), then: () => this.set({ items: this.withItems(...lost) }) }
+    })
   }
 
   /**
    * Adds photos in name order after those already in. A photo already in is skipped, but if it was waiting
-   * for its file (the page closed before it was opened), it gets the file now. Gives how many were new, and
-   * how many were waiting for their file.
+   * for its file (the page closed before it was opened, or its kept copy is gone), it gets the file now. Gives
+   * how many were new, how many were waiting for their file, and how many were here already.
    */
-  async add(files: Added[]): Promise<{ added: number; again: number }> {
-    let [added, again] = [0, 0]
-    const items = [...this.state.items]
-    for (const { file, path } of [...files].sort((a, b) => byPath(a.path, b.path))) {
-      const id = `${path}|${file.size}|${file.lastModified}`
-      const had = items.find((i) => i.id === id)
-      if (had && (had.status !== 'waiting' || this.files.has(id))) continue
-      this.files.set(id, file)
-      if (had) {
-        again++
-        continue
+  add(files: Added[]) {
+    return this.change('the photos added', () => {
+      const [fresh, again, take] = [[] as Item[], [] as Item[], new Map<string, File>()]
+      let seq = this.seq
+      for (const { file, path } of [...files].sort((a, b) => byPath(a.path, b.path))) {
+        const id = `${path}|${file.size}|${file.lastModified}`
+        if (take.has(id)) continue
+        const had = this.item(id)
+        if (had && (had.status !== 'waiting' || this.files.has(id))) continue
+        take.set(id, file)
+        if (had) again.push(had)
+        else fresh.push({ id, path, name: file.name, seq: seq++, status: 'waiting' })
       }
-      const item: Item = { id, path, name: file.name, seq: this.seq++, status: 'waiting' }
-      items.push(item)
-      added++
-      await this.db.put(item)
-    }
-    this.set({ items: this.sorted(items), inHand: new Set(this.files.keys()) })
-    void this.loop()
-    return { added, again }
+      return {
+        ops: this.putItems(...fresh),
+        then: () => {
+          this.seq = seq
+          take.forEach((f, id) => this.files.set(id, f))
+          this.set({ items: this.withItems(...fresh), inHand: this.inHand() })
+          void this.loop()
+          return { added: fresh.length, again: again.length, known: files.length - take.size }
+        },
+      }
+    })
+  }
+
+  /** Saves `item` changed by `f`, if it is still here and `f` gives a change. */
+  private edit(what: string, id: string, f: (i: Item) => Item | undefined) {
+    return this.change(what, () => {
+      const now = this.item(id)
+      const to = now && f(now)
+      return to && { ops: this.putItems(to), then: () => (this.set({ items: this.withItems(to) }), true) }
+    })
   }
 
   /** Accepts a photo's labels: `rings` in label order. It is read next, ahead of photos still to open. */
   async label(id: string, rings: Region[], roles: Role[], by: Item['labelledBy']) {
-    const item = this.item(id)
-    if (!item?.found) return
-    await this.save({ ...item, status: 'reading', rings, roles, labelledBy: by, labelledAt: Date.now(), read: undefined, crops: undefined, error: undefined })
+    await this.edit(`the labels of ${this.item(id)?.path}`, id, (i) =>
+      i.status === 'label' ? { ...i, status: 'reading', rings, roles, labelledBy: by, labelledAt: Date.now(), read: undefined, readBy: undefined, crops: undefined, error: undefined } : undefined,
+    )
     void this.loop()
   }
 
   /** Takes a photo back to be labelled again, its reading dropped. */
-  async relabel(id: string) {
-    const item = this.item(id)
-    if (item?.found)
-      await this.save({ ...item, status: 'label', rings: undefined, roles: undefined, labelledBy: undefined, labelledAt: undefined, read: undefined, crops: undefined, error: undefined })
-  }
+  relabel = (id: string) =>
+    this.edit(`${this.item(id)?.path}, back to label`, id, (i) =>
+      i.found && i.status !== 'reading'
+        ? { ...i, status: 'label', rings: undefined, roles: undefined, labelledBy: undefined, labelledAt: undefined, read: undefined, readBy: undefined, crops: undefined, error: undefined }
+        : undefined,
+    )
 
-  async leaveOut(id: string) {
-    const item = this.item(id)
-    if (item?.status === 'label') await this.save({ ...item, status: 'left-out' })
-  }
-
-  async putBack(id: string) {
-    const item = this.item(id)
-    if (item?.status === 'left-out') await this.save({ ...item, status: 'label' })
-  }
+  leaveOut = (id: string) => this.edit(`${this.item(id)?.path}, left out`, id, (i) => (i.status === 'label' ? { ...i, status: 'left-out' } : undefined))
+  putBack = (id: string) => this.edit(`${this.item(id)?.path}, put back`, id, (i) => (i.status === 'left-out' ? { ...i, status: 'label' } : undefined))
 
   /** The photo labelled last, if any: what "same layout as the last photo" compares with. */
   lastLabelled(): Item | undefined {
@@ -163,33 +263,41 @@ export class Batch {
     return last
   }
 
-  photo = (id: string) => this.db.photo(id)
-
-  private async setOwn(rows: OwnRow[]) {
-    this.set({ own: rows })
-    await this.db.putOwn(rows)
-  }
-
-  /** Recorded results from a file: each replaces any result held before for the same file and tube. */
-  async addOwn(rows: OwnRow[]) {
-    const key = (r: OwnRow) => `${r.file}\n${r.tube}`
-    const fresh = new Set(rows.map(key))
-    await this.setOwn([...this.state.own.filter((r) => !fresh.has(key(r))), ...rows])
-  }
-
-  /** One result typed on the page for a photo's tube, or none: it replaces every result held for that tube, typed or loaded. */
-  async typeOwn(item: Item, tube: string, result?: OwnRow['result']) {
-    const match = fileMatcher(this.state.items)
-    const mine = (file: string) => {
-      const m = match(file)
-      return typeof m !== 'string' && m.id === item.id
+  /** A photo's kept copy. One that is gone sends its photo back to wait to be added again. */
+  async photo(id: string) {
+    let jpeg: Blob | undefined
+    try {
+      jpeg = await this.db.photo(id)
+    } catch (e) {
+      this.set({ failed: failure(`Couldn't read the kept copy of ${this.item(id)?.path} from the browser's storage.`, e) })
+      return undefined
     }
-    const rows = this.state.own.filter((r) => !(r.tube === tube && mine(r.file)))
-    await this.setOwn(result ? [...rows, { file: item.path, tube, result }] : rows)
+    if (!jpeg && this.item(id)?.found) await this.lose([id])
+    return jpeg
   }
 
-  /** Every recorded result dropped, loaded or typed. */
-  clearOwn = () => this.setOwn([])
+  /** A results file loaded: kept beside any loaded before. */
+  addImport = (imp: Import) =>
+    this.change(`your results from ${imp.name}`, () => {
+      const imports = [...this.state.imports, imp]
+      return { ops: [{ put: 'results', key: 'imports', value: imports }], then: () => (this.set({ imports }), true) }
+    })
+
+  /** A result picked on the page for a photo's tube: a result, 'none' for none whatever a file says, or undefined to go by the files. */
+  typeOwn = (item: Item, tube: string, result: Own | 'none' | undefined) =>
+    this.change(`your result for tube ${tube} of ${item.path}`, () => {
+      const typed = { ...this.state.typed }
+      if (result) typed[typedKey(item, tube)] = result
+      else delete typed[typedKey(item, tube)]
+      return { ops: [{ put: 'results', key: 'typed', value: typed }], then: () => (this.set({ typed }), true) }
+    })
+
+  /** Every result of the lab's dropped, loaded or picked. */
+  clearOwn = () =>
+    this.change('the removal of your results', () => ({
+      ops: [{ clear: 'results' }],
+      then: () => (this.set({ imports: [], typed: {} }), true),
+    }))
 
   /**
    * Stops opening photos: the one under way is put back to wait. Labelled photos are still read: each takes a
@@ -197,7 +305,7 @@ export class Batch {
    */
   pause() {
     this.set({ running: false })
-    if (this.item(this.state.busy ?? '')?.status === 'preparing') this.stop?.abort()
+    if (this.item(this.state.busy ?? '')?.status === 'waiting') this.stop?.abort()
   }
 
   go() {
@@ -205,24 +313,35 @@ export class Batch {
     void this.loop()
   }
 
-  /** Removes every photo, reading and result. */
-  async clear() {
-    this.set({ running: false })
-    this.stop?.abort()
-    while (this.looping) await new Promise((r) => setTimeout(r, 10))
-    this.files.clear()
-    await this.db.clear()
-    this.set({ items: [], own: [], inHand: new Set(), running: true })
+  /** After a failed write: the message goes, and the work in the background starts again. */
+  retry() {
+    this.set({ failed: undefined })
+    void this.loop()
   }
 
-  /** One photo at a time: labelled photos are read first, so the table fills as they are labelled; then the next photo is opened. */
+  /** Removes every photo, reading and result. */
+  async clear() {
+    this.stop?.abort()
+    await this.change('the removal of every photo', () => ({
+      ops: STORES.map((s) => ({ clear: s })),
+      then: () => {
+        this.files.clear()
+        this.set({ items: [], imports: [], typed: {}, inHand: new Set() })
+      },
+    }))
+  }
+
+  /**
+   * One photo at a time: labelled photos are read first, so the table fills as they are labelled; then the next
+   * photo is opened. Stops at a failed write.
+   */
   private async loop() {
     if (this.looping) return
     this.looping = true
     try {
       for (;;) {
-        const { items, running } = this.state
-        const next = items.find((i) => i.status === 'reading') ?? (running ? items.find((i) => i.status === 'waiting' && this.files.has(i.id)) : undefined)
+        const { items, running, failed } = this.state
+        const next = failed ? undefined : (items.find((i) => i.status === 'reading') ?? (running ? items.find((i) => i.status === 'waiting' && this.files.has(i.id)) : undefined))
         if (!next) break
         const stop = (this.stop = new AbortController())
         this.set({ busy: next.id })
@@ -236,39 +355,47 @@ export class Batch {
   }
 
   private async prepare(item: Item, signal: AbortSignal) {
-    await this.save({ ...item, status: 'preparing' })
+    const waiting = (i: Item) => (i.status === 'waiting' && this.files.has(i.id) ? i : undefined)
+    let photo: { width: number; height: number; found: Region[]; value: { type: string; bytes: ArrayBuffer } }
     try {
-      signal.throwIfAborted()
       const { jpeg, width, height, found } = await this.work.prepare(this.files.get(item.id)!, signal)
-      await this.db.putPhoto(item.id, jpeg)
-      this.files.delete(item.id)
-      this.set({ inHand: new Set(this.files.keys()) })
-      const now = this.item(item.id)
-      if (now) await this.save({ ...now, status: 'label', width, height, found })
+      photo = { width, height, found, value: { type: jpeg.type, bytes: await jpeg.arrayBuffer() } }
     } catch {
-      const now = this.item(item.id)
-      if (!now) return
-      if (signal.aborted) await this.save({ ...now, status: 'waiting' })
-      else {
-        this.files.delete(item.id)
-        this.set({ inHand: new Set(this.files.keys()) })
-        await this.save({ ...now, status: 'error', error: OPEN_FAILED })
-      }
+      // Stopped, it waits as it was. Else it can't be opened, and its file goes.
+      if (!signal.aborted)
+        await this.change(`that ${item.path} couldn't be opened`, () => {
+          const now = this.item(item.id)
+          const to = now && waiting(now) && { ...now, status: 'error' as const, error: OPEN_FAILED }
+          return to && { ops: this.putItems(to), then: () => (this.files.delete(to.id), this.set({ items: this.withItems(to), inHand: this.inHand() })) }
+        })
+      return
     }
+    if (signal.aborted) return
+    // The photo and its item in one transaction: an item never says it's open without its kept copy.
+    await this.change(`${item.path}, opened`, () => {
+      const now = this.item(item.id)
+      const to: Item | undefined = now && waiting(now) && { ...now, status: 'label', error: undefined, width: photo.width, height: photo.height, found: photo.found }
+      return (
+        to && {
+          ops: [{ put: 'photos', key: to.id, value: photo.value }, ...this.putItems(to)],
+          then: () => (this.files.delete(to.id), this.set({ items: this.withItems(to), inHand: this.inHand() })),
+        }
+      )
+    })
   }
 
   private async read(item: Item, signal: AbortSignal) {
     // Labelled again while it was read: only the new labels' reading is kept, and they are read next.
-    const current = (now: Item | undefined): now is Item => now?.status === 'reading' && now.rings === item.rings
+    const current = (now: Item | undefined) => (now?.status === 'reading' && now.rings === item.rings ? now : undefined)
+    const jpeg = await this.photo(item.id)
+    if (!jpeg) return
+    let got: Awaited<ReturnType<Work['read']>>
     try {
-      const jpeg = await this.db.photo(item.id)
-      if (!jpeg) throw new Error('No kept photo')
-      const { read, crops } = await this.work.read(jpeg, item.rings!, item.roles!, signal)
-      const now = this.item(item.id)
-      if (current(now)) await this.save({ ...now, status: 'read', read, crops })
+      got = await this.work.read(jpeg, item.rings!, item.roles!, signal)
     } catch {
-      const now = this.item(item.id)
-      if (!signal.aborted && current(now)) await this.save({ ...now, status: 'error', error: READ_FAILED })
+      if (!signal.aborted) await this.edit(`that ${item.path} couldn't be read`, item.id, (i) => current(i) && { ...i, status: 'error', error: READ_FAILED })
+      return
     }
+    await this.edit(`the reading of ${item.path}`, item.id, (i) => current(i) && { ...i, status: 'read', read: got.read, crops: got.crops, readBy: BY })
   }
 }
