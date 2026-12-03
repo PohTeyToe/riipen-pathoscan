@@ -2532,7 +2532,8 @@ test('a photo larger than the app keeps is shrunk and read the same in Chromium 
   test.skip(project.name !== 'chromium', 'this one test reads the photo in both engines')
   test.slow() // the guide, twice
   const photo = await largePhoto(browser, 12, 3) // 3000 x 1260 px
-  const other = await webkit.launch()
+  // WebKit's own launch options: the runner otherwise hands it this project's, made for Chromium, which it refuses.
+  const other = await webkit.launch({ args: [] })
   try {
     const iphone = await (await other.newContext(devices['iPhone 14'])).newPage()
     const reads = []
