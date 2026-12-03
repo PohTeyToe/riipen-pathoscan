@@ -98,6 +98,12 @@ export const startTimer = (seen: Seen, step: string, at: number) =>
   change(seen, (run) => (run.read || run.steps[step]?.timerStartedAt !== undefined ? null : withStep(run, step, { timerStartedAt: at })))
 
 /**
+ * The grower stopped the step's alarm, so it never rings again, on any screen of the run, read or not. Whatever
+ * the take: an alarm has nothing to do with the photo, and a refused stop would ring again.
+ */
+export const stopAlarm = (seen: Seen, step: string) => rewrite(seen.id, (run) => withStep(run, step, { alarmStopped: true }))
+
+/**
  * Saves a photo under a new key and points the run at it, a new take, replacing (and deleting) the photo before.
  * A run that's already read keeps its photo, and so does one when `wanted` says no at the moment the run would
  * change: the new one is deleted and null comes back. If the run can't be updated, the new photo is deleted too.

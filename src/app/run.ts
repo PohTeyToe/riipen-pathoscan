@@ -15,6 +15,8 @@ export type Tap = null | 'pos' | 'neg'
 export interface StepProgress {
   done: boolean
   timerStartedAt?: number
+  /** The grower stopped this timer's alarm: it never rings again. */
+  alarmStopped?: boolean
 }
 
 /**

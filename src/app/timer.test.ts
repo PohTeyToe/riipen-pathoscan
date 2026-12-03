@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clock, remainingMs, sessionClock } from './timer'
+import { clock, remainingMs, RING_LATE_MS, ringsAt, sessionClock } from './timer'
 
 const MIN = 60_000
 
@@ -56,5 +56,34 @@ describe('the guide clock', () => {
     expect(remainingMs(start, 20, c.now())).toBe(20 * MIN)
     c.resync()
     expect(remainingMs(start, 20, c.now())).toBe(10 * MIN)
+  })
+})
+
+describe("when a timer's alarm starts to ring", () => {
+  const start = 1_700_000_000_000
+  const end = start + 20 * MIN
+
+  it('rings once the time is up, not a moment before', () => {
+    expect(ringsAt(start, 20, end - 1)).toBe(false)
+    expect(ringsAt(start, 20, end)).toBe(true)
+  })
+
+  it('still rings for a page that sees the time is up a minute late, as a phone holding the page back can', () => {
+    expect(ringsAt(start, 20, end + 60_000)).toBe(true)
+    expect(RING_LATE_MS).toBe(2 * MIN)
+  })
+
+  it('never rings on a run opened later, minutes or hours after its time was up', () => {
+    expect(ringsAt(start, 20, end + RING_LATE_MS)).toBe(false)
+    expect(ringsAt(start, 20, end + 3 * 60 * MIN)).toBe(false)
+  })
+
+  it('never rings again once the grower stopped it', () => {
+    expect(ringsAt(start, 20, end, true)).toBe(false)
+  })
+
+  it('never rings for a timer not started, or when the phone clock moved back past its start', () => {
+    expect(ringsAt(undefined, 20, end)).toBe(false)
+    expect(ringsAt(start, 20, start - 60 * MIN)).toBe(false)
   })
 })

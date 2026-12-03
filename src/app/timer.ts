@@ -6,6 +6,23 @@ export function remainingMs(startedAt: number, minutes: number, now: number): nu
   return Math.max(0, minutes * 60_000 - elapsed)
 }
 
+/**
+ * How long after zero a timer can still start to ring: time for a page the phone held back to see it run out,
+ * and for a grower back in the app a moment late. Never a run opened later than that.
+ */
+export const RING_LATE_MS = 2 * 60_000
+
+/**
+ * Whether a timer of `minutes` that started at `startedAt` starts to ring at `now`: it has run out, less than
+ * RING_LATE_MS ago, and its alarm hasn't been stopped (`stopped`, kept with the run, so a reload doesn't ring it
+ * again). Once it rings it rings until stopped, however long that takes (Guide).
+ */
+export function ringsAt(startedAt: number | undefined, minutes: number, now: number, stopped = false): boolean {
+  if (startedAt === undefined || stopped) return false
+  const late = now - startedAt - minutes * 60_000
+  return late >= 0 && late < RING_LATE_MS
+}
+
 /** "19:05". Rounds up, so a running timer shows 0:00 only once it is done. */
 export function clock(ms: number): string {
   const s = Math.ceil(ms / 1000)

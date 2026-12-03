@@ -5,7 +5,7 @@ import { sclerotinia } from './assays/sclerotinia'
 import { currentStep, newRun, READER_VERSION, SCHEMA, withStep } from './run'
 import type { RunRead } from '../lib/readers'
 import { ROLES } from './reader'
-import { addRun, getPhoto, getRun, listRuns, NewerRun, retakePhoto, saveRead, setStepDone, setTap, startTimer, takePhoto, type Seen } from './store'
+import { addRun, getPhoto, getRun, listRuns, NewerRun, retakePhoto, saveRead, setStepDone, setTap, startTimer, stopAlarm, takePhoto, type Seen } from './store'
 import { remainingMs } from './timer'
 import { currentUpdate } from './update'
 
@@ -90,6 +90,16 @@ describe('the run store', () => {
     expect(await startTimer(on('id-first'), 'preheat', 111)).toBe(true)
     expect(await startTimer(on('id-first'), 'preheat', 222)).toBe(false)
     expect((await getRun('id-first'))?.steps.preheat?.timerStartedAt).toBe(111)
+  })
+
+  it("keeps a stopped alarm stopped, whatever photo the run is on, and leaves the step's timer and progress alone", async () => {
+    await addRun(run('alarm', 1))
+    await startTimer(on('id-alarm'), 'preheat', 111)
+    await setStepDone(on('id-alarm'), 'preheat', true)
+    // A screen drawn before a photo was taken still stops it: an alarm has nothing to do with the photo.
+    await takePhoto(on('id-alarm'), new Blob(['jpeg'], { type: 'image/jpeg' }))
+    await stopAlarm(on('id-alarm', 0), 'preheat')
+    expect((await getRun('id-alarm'))!.steps.preheat).toEqual({ done: true, timerStartedAt: 111, alarmStopped: true })
   })
 
   it('refuses a change to a run that is not there, and writes nothing', async () => {
