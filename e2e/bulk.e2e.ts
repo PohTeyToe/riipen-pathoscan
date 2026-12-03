@@ -753,22 +753,63 @@ test('the rings step says what a click does and what to press; Undo says what it
   await expect(page.getByRole('button', { name: /Rings are right/ })).toBeDisabled()
 })
 
-test('Enter goes on to the labels for a photo picked from the list, with no click on the photo first', async ({ page }) => {
+test("a photo picked from the list, by mouse or keyboard, the one on show or another, takes the keys to its step's heading, heard once, and Enter goes on as the step says", async ({ page }) => {
   await page.goto('/bulk.html')
-  const [a, b] = [photo('IMG_1.png', 0), photo('IMG_2.png', 1)]
-  await page.locator('input[type=file][multiple]').first().setInputFiles([a, b])
+  const [a, b, c] = [photo('IMG_1.png', 0), photo('IMG_2.png', 1), photo('IMG_3.png', 2)]
+  await page.locator('input[type=file][multiple]').first().setInputFiles([a, b, c])
   await onShow(page, a)
   const pick = (name: string) => page.locator('.queue li').filter({ hasText: name }).getByRole('button')
-  await expect(pick('IMG_2.png')).toContainText('To label')
-  // The photo on show, picked from the list.
-  await pick('IMG_1.png').click()
+  await expect(pick('IMG_3.png')).toContainText('To label')
+  // What a screen reader is taken to: each time the keys land on the step's heading, its words then.
+  await page.evaluate(() => {
+    const w = window as unknown as { heard: string[] }
+    w.heard = []
+    document.addEventListener('focusin', (e) => (e.target as Element).matches('.panel h2') && w.heard.push((e.target as Element).textContent!))
+  })
+  const heard = () => page.evaluate(() => (window as unknown as { heard: string[] }).heard.splice(0))
+
+  // The photo on show, picked by keyboard: Enter picks it, the next Enter goes on to the labels.
+  await pick('IMG_1.png').focus()
+  await page.keyboard.press('Enter')
   await page.keyboard.press('Enter')
   await expect(heading(page)).toHaveText('0 of 10 labelled')
-  // Another photo picked from the list.
+  await expect(heading(page)).toBeFocused()
+  expect(await heard()).toEqual(['10 tubes'])
+  await page.keyboard.press('Escape')
+  await expect(heading(page)).toHaveText('10 tubes')
+
+  // The photo on show, picked by mouse while a ring's button has the keys: the ring stays, Enter goes on.
+  await page.getByRole('button', { name: 'Ring 1, press to remove' }).focus()
+  await pick('IMG_1.png').click()
+  await expect(heading(page)).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(heading(page)).toHaveText('0 of 10 labelled')
+  expect(await heard()).toEqual(['10 tubes'])
+
+  // Another photo, by mouse, then another by keyboard.
   await pick('IMG_2.png').click()
   await onShow(page, b)
+  await expect(heading(page)).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(heading(page)).toHaveText('0 of 10 labelled')
+  expect(await heard()).toEqual(['10 tubes'])
+  await pick('IMG_3.png').focus()
+  await page.keyboard.press('Enter')
+  await onShow(page, c)
+  await expect(heading(page)).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(heading(page)).toHaveText('0 of 10 labelled')
+  expect(await heard()).toEqual(['10 tubes'])
+
+  // Read, the page goes on to the next photo. While it reads in the background, a control the lab has moved to keeps the keys.
+  await labelByHand(page, c)
+  await onShow(page, a)
+  expect(await heard()).toEqual(['10 tubes'])
+  const zoom = page.getByRole('button', { name: /^Zoom in/ })
+  await zoom.focus()
+  await expect(pick('IMG_3.png').locator('.state')).toHaveText('Read')
+  await expect(zoom).toBeFocused()
+  expect(await heard()).toEqual([])
 })
 
 test('photos named alike are shown whole in the list, so each can be told apart', async ({ page }) => {
@@ -781,31 +822,149 @@ test('photos named alike are shown whole in the list, so each can be told apart'
   await expect(shown.first()).toHaveAttribute('title', names[0])
 })
 
-test('printed on Letter or A4, either way round, a held reason has room and no column heading runs into the next', async ({ page }) => {
+/**
+ * Gives photo `path` in the page's storage what the reader can say about a run, as another photo could have
+ * made it say: a tube's reason, by its place in label order, and notes on the run. Then reloads the page.
+ */
+async function reread(page: Page, path: string, { why = {}, flags = [] }: { why?: Record<number, string>; flags?: string[] }) {
+  await page.evaluate(
+    async ({ path, why, flags }) => {
+      const done = <T,>(r: IDBRequest<T>) => new Promise<T>((ok, fail) => ((r.onsuccess = () => ok(r.result)), (r.onerror = () => fail(r.error))))
+      const open = indexedDB.open('pathoscan-bulk-reader', 1)
+      const db = await done(open)
+      const t = db.transaction('items', 'readwrite')
+      const items = t.objectStore('items')
+      const item = (await done(items.getAll() as IDBRequest<{ id: string; path: string; read: { flags: string[]; tubes: { reason: string }[] } }[]>)).find((i) => i.path === path)!
+      for (const [k, w] of Object.entries(why)) item.read.tubes[Number(k)].reason = w
+      item.read.flags.push(...flags)
+      await done(items.put(item, item.id))
+      db.close()
+    },
+    { path, why, flags },
+  )
+  await page.reload()
+}
+
+// The width each paper leaves inside half-inch margins, in CSS pixels (96 an inch).
+const PAPERS = [['Letter portrait', 7.5], ['Letter landscape', 10], ['A4 portrait', 7.27], ['A4 landscape', 10.69]] as const
+
+/** Everything shown in the readings that is wider than `width`, or whose content spills out of its own box. */
+const cutOff = (page: Page, width: number) =>
+  page.locator('section.table').evaluate((section, width) => {
+    const out: string[] = []
+    for (const e of [section, ...section.querySelectorAll('*')]) {
+      const r = e.getBoundingClientRect()
+      if (!r.width && !r.height) continue
+      const what = `${e.tagName.toLowerCase()}.${e.className}: ${e.textContent!.slice(0, 40)}`
+      if (r.right > width + 0.5) out.push(`${what} ends at ${Math.round(r.right)}`)
+      if (e.clientWidth && e.scrollWidth > e.clientWidth + 0.5) out.push(`${what} holds ${e.scrollWidth} in ${e.clientWidth}`)
+    }
+    return out
+  }, width)
+
+/**
+ * The words of every cell but a file name's that don't fit their column with 5% to spare: a word wider than its
+ * column would break inside, and print sets text a little wider than the screen.
+ */
+const tight = (page: Page) =>
+  page.locator('table.readings :is(th, td):not(:has(.link))').evaluateAll((cells) => {
+    const out: string[] = []
+    for (const c of cells) {
+      const cs = getComputedStyle(c)
+      const room = c.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+      const walk = document.createTreeWalker(c, NodeFilter.SHOW_TEXT)
+      for (let t = walk.nextNode(); t; t = walk.nextNode())
+        for (const m of t.textContent!.matchAll(/\S+/g)) {
+          const r = document.createRange()
+          r.setStart(t, m.index)
+          r.setEnd(t, m.index + m[0].length)
+          // A word broken over two lines has a box on each.
+          const width = [...r.getClientRects()].reduce((w, x) => w + x.width, 0)
+          if (width > room * 0.95) out.push(`${m[0]}: ${Math.round(width)} in ${Math.round(room)}`)
+        }
+    }
+    return out
+  })
+
+test('printed on Letter or A4, either way round, and on screen, every table and list of the readings fits the page: a long file name, note or reason wraps in its own cell, a held reason has room and every heading breaks only between words', async ({ page }) => {
+  test.slow()
+  await page.goto('/bulk.html')
+  // 180 letters with nowhere to break, as a camera or a lab's naming can give.
+  const long = 'abcdefghij'.repeat(18)
+  const a = photo(`${long}.png`, 0)
+  // The same run under a short name: its samples filled in after + and −, its held tube with the usual reason.
+  const b = photo('IMG_1.png', 0)
+  const broken = { name: `${long}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.from('not really a photo') }
+  await page.locator('input[type=file][multiple]').first().setInputFiles([a, b, broken])
+  await onShow(page, a)
+  await page.keyboard.press('Enter')
+  await labelByHand(page, a)
+  await onShow(page, b)
+  await page.keyboard.press('Enter')
+  await clickPhoto(page, b, b.tubes[0])
+  await clickPhoto(page, b, b.tubes[1])
+  await expect(heading(page)).toHaveText('10 of 10 labelled')
+  await page.keyboard.press('Enter')
+  for (const name of [`${long}.png`, 'IMG_1.png']) await expect(page.locator('.queue li').filter({ hasText: name }).locator('.state')).toHaveText('Read')
+  // The longest reason the reader gives for a held tube, and the longest note on a run.
+  const heldWhy = "This photo can't pin its colour down closer than 62% to 91% like the positive control. Read by eye."
+  const note = "3 tubes were held only because this photo can't pin down their colours. Retake it in even light, not too bright, with paper in view around each tube, to read them."
+  await reread(page, `${long}.png`, { why: { 5: heldWhy }, flags: [note] })
+  await page.getByRole('button', { name: /^Readings/ }).click()
+  // Their results: sample 1 (called Negative) theirs positive, sample 2 (called Positive) theirs negative, and a photo that isn't here.
+  const csv = `File,Tube,Result\n${long}.png,1,Positive\n${long}.png,2,Negative\n${long}${long}.png,3,Positive\n`
+  await page.locator('input[accept*=".csv"]').setInputFiles({ name: `${long}.csv`, mimeType: 'text/csv', buffer: Buffer.from(csv) })
+  await expect(page.locator('table.readings.diffs tbody tr')).toHaveCount(2)
+  await expect(page.locator('table.readings.diffs td').filter({ hasText: `${long}.png` })).toHaveCount(2)
+  await expect(page.getByRole('status', { name: 'Import report' })).toContainText(`${long}${long}.png`)
+  await expect(page.getByText(`that couldn't be opened (${long}.jpg)`)).toBeVisible()
+  const held = rowsFor(page, `${long}.png`).nth(5).locator('td.why')
+  await expect(held).toHaveText(heldWhy)
+  const usual = rowsFor(page, 'IMG_1.png').nth(5).locator('td.why')
+  await expect(usual).toHaveText(/^Between the controls \(\d+%\)\. Read by eye\.$/)
+  await expect(rowsFor(page, `${long}.png`).first().locator('td.run')).toContainText(note)
+
+  await page.emulateMedia({ media: 'print' })
+  for (const [paper, inches] of PAPERS) {
+    const width = Math.floor(inches * 96)
+    await page.setViewportSize({ width, height: 1000 })
+    // Every table, cell, list and line inside the paper, none spilling into the next.
+    expect(await cutOff(page, width), paper).toEqual([])
+    // A held reason in a few lines, never a word to a line: the usual one in two at most, the longest in four.
+    const lines = (e: Element) => {
+      const r = document.createRange()
+      r.selectNodeContents(e)
+      return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size
+    }
+    expect(await usual.evaluate(lines), paper).toBeLessThanOrEqual(2)
+    expect(await held.evaluate(lines), paper).toBeLessThanOrEqual(4)
+    // Only a file name breaks inside a word: every other word, in a heading or a cell, fits its column.
+    expect(await tight(page), paper).toEqual([])
+  }
+  await page.emulateMedia({ media: 'screen' })
+
+  // On a laptop's screen, nothing pushes the page sideways.
+  for (const width of [1440, 1280]) {
+    await page.setViewportSize({ width, height: 900 })
+    const view = page.locator('main.readings-view')
+    expect(await view.evaluate((e) => e.scrollWidth <= e.clientWidth), `screen ${width}`).toBe(true)
+    expect(await cutOff(page, width), `screen ${width}`).toEqual([])
+  }
+})
+
+test('the readings say percentages are rounded, so a held sample can show the number of the cut-off it is under', async ({ page }) => {
   await page.goto('/bulk.html')
   const a = photo('IMG_1.png', 0)
   await page.locator('input[type=file][multiple]').first().setInputFiles([a])
   await onShow(page, a)
   await page.keyboard.press('Enter')
   await labelByHand(page, a)
+  await expect(page.locator('.queue li').filter({ hasText: 'IMG_1.png' }).locator('.state')).toHaveText('Read')
+  // A sample 79.6% like the positive control: held, though it shows the 80% that would have called it Positive.
+  await reread(page, 'IMG_1.png', { why: { 5: 'Between the controls (80%). Read by eye.' } })
   await page.getByRole('button', { name: /^Readings/ }).click()
-  const held = rowsFor(page, 'IMG_1.png').nth(5).locator('td.why')
-  await expect(held).toHaveText(/^Between the controls \(\d+%\)\. Read by eye\.$/)
-  await page.emulateMedia({ media: 'print' })
-  // The width each paper leaves inside half-inch margins, in CSS pixels (96 an inch).
-  for (const [paper, inches] of [['Letter portrait', 7.5], ['Letter landscape', 10], ['A4 portrait', 7.27], ['A4 landscape', 10.69]] as const) {
-    const width = Math.floor(inches * 96)
-    await page.setViewportSize({ width, height: 1000 })
-    // The reason in a few lines, never a word to a line.
-    const lines = await held.evaluate((e) => {
-      const r = document.createRange()
-      r.selectNodeContents(e)
-      return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size
-    })
-    expect(lines, paper).toBeLessThanOrEqual(3)
-    // Every heading inside its own column, and the table inside the paper.
-    for (const th of await page.locator('table.readings.all thead th').all()) expect(await th.evaluate((e) => e.scrollWidth <= e.clientWidth), `${paper}: ${await th.textContent()}`).toBe(true)
-    expect(await page.locator('table.readings.all').evaluate((e) => e.getBoundingClientRect().right), paper).toBeLessThanOrEqual(width)
-  }
-  await page.emulateMedia({ media: 'screen' })
+  await expect(rowsFor(page, 'IMG_1.png').nth(5).locator('td.call')).toHaveText('Held')
+  const explained = page.locator('.table .note').filter({ hasText: /^Why: / })
+  await expect(explained).toContainText('Positive at 80% or more like the positive control')
+  await expect(explained).toContainText("Percentages are rounded, so a sample just under a cut-off can show the cut-off's number and still be held.")
 })

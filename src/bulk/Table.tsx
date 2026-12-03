@@ -172,6 +172,7 @@ export function Table({ batch, state, open }: { batch: Batch; state: State; open
             {v.missed > 0 && `, ${n(v.missed)} of them your positive called Negative`}
           </h3>
           <table className="readings diffs">
+            <Columns of={['photo', 'tube', 'picture', 'call', 'why', 'own', 'gap']} />
             <thead>
               <tr>
                 <th scope="col">Photo</th>
@@ -213,15 +214,11 @@ export function Table({ batch, state, open }: { batch: Batch; state: State; open
           <h3>Every reading</h3>
           <p className="note quiet">
             Why: the reader's own words, as the field app gives them. It calls a sample Positive at {pct(BAND.hi)} or more like the positive control, Negative at {pct(1 - BAND.lo)}{' '}
-            or more like the negative control. Any other sample it holds, and says why. Gap between controls: how far apart the two controls' colours are, in degrees of hue;
-            the reader needs at least {MIN_GAP}°.
+            or more like the negative control. Any other sample it holds, and says why. Percentages are rounded, so a sample just under a cut-off can show the cut-off's
+            number and still be held. Gap between controls: how far apart the two controls' colours are, in degrees of hue; the reader needs at least {MIN_GAP}°.
           </p>
           <table className="readings all">
-            <colgroup>
-              {['photo', 'run', 'gap', 'tube', 'picture', 'call', 'why', 'own', 'verdict'].map((c) => (
-                <col key={c} className={`col-${c}`} />
-              ))}
-            </colgroup>
+            <Columns of={['photo', 'run', 'gap', 'tube', 'picture', 'call', 'why', 'own', 'verdict']} />
             <thead>
               <tr>
                 <th scope="col">Photo</th>
@@ -253,6 +250,15 @@ export function Table({ batch, state, open }: { batch: Batch; state: State; open
     </section>
   )
 }
+
+/** A table's columns, in order: their widths are in bulk.css, the same in every table, a share of the paper in print. */
+const Columns = ({ of }: { of: string[] }) => (
+  <colgroup>
+    {of.map((c) => (
+      <col key={c} className={`col-${c}`} />
+    ))}
+  </colgroup>
+)
 
 const gap = (r: Row) => (r.gap === undefined ? '' : `${gapDegrees(r.gap)}°`)
 const pct = (x: number) => `${Math.round(x * 100)}%`

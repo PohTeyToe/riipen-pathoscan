@@ -69,6 +69,8 @@ export function Bulk({ batch }: { batch: Batch }) {
   const { items, inHand } = state
   const [view, setView] = useState<'label' | 'table'>('label')
   const [current, setCurrent] = useState<string>()
+  /** Picks from the list so far: each, of the photo on show or another, takes the keys to its step's heading. */
+  const [picks, setPicks] = useState(0)
   const [zoomed, setZoomed] = useState(false)
   const [note, setNote] = useState<string>()
   const [dragging, setDragging] = useState(false)
@@ -239,8 +241,7 @@ export function Bulk({ batch }: { batch: Batch }) {
             <ol>
               {items.map((i) => (
                 <li key={i.id} id={`q-${i.seq}`}>
-                  {/* A click leaves the keys with the photo, so Enter goes on meaning its step's main button. */}
-                  <button type="button" aria-current={i === cur || undefined} className={i.status} onMouseDown={(e) => e.preventDefault()} onClick={() => setCurrent(i.id)}>
+                  <button type="button" aria-current={i === cur || undefined} className={i.status} onClick={() => (setCurrent(i.id), setPicks(picks + 1))}>
                     <span className="name" title={i.path}>
                       {i.path.slice(folder.length)}
                     </span>
@@ -254,7 +255,7 @@ export function Bulk({ batch }: { batch: Batch }) {
             </button>
           </aside>
           {cur ? (
-            <Label key={cur.found ? cur.id : `${cur.id}:opening`} batch={batch} item={cur} where={`Photo ${items.indexOf(cur) + 1} of ${items.length}`} zoomed={zoomed} setZoomed={setZoomed} next={next} prev={prev} />
+            <Label key={cur.found ? cur.id : `${cur.id}:opening`} batch={batch} item={cur} where={`Photo ${items.indexOf(cur) + 1} of ${items.length}`} zoomed={zoomed} setZoomed={setZoomed} next={next} prev={prev} picks={picks} />
           ) : (
             <section className="label idle">
               <p className="lead">

@@ -83,6 +83,15 @@
 .bulk button.danger {
   color: var(--alert);
 }
+/* Long text with nowhere to break (a file name, a path, a note) breaks where it must, so it is shown whole and
+   never pushes a column, a table or the page wider: on the screen and on paper. Photos named alike differ at
+   the end of their names. Every table here has fixed columns, so a long cell wraps in its column, not widens it. */
+.queue .name,
+.panel .file,
+.table {
+  overflow-wrap: anywhere;
+}
+
 kbd {
   padding: 0 6px;
   border: 1px solid currentColor;
@@ -247,9 +256,7 @@ kbd {
   color: var(--on-ultra);
 }
 .queue .name {
-  /* Whole, wrapped where it must be: photos named alike differ at the end of their names. */
   min-width: 0;
-  overflow-wrap: anywhere;
 }
 .queue .state {
   flex: none;
@@ -317,7 +324,6 @@ kbd {
 }
 .panel .file {
   font-weight: 700;
-  overflow-wrap: anywhere;
 }
 .panel h2:focus {
   outline: none;
@@ -441,8 +447,8 @@ table.readings {
   border-collapse: collapse;
   font-size: 0.9375rem;
 }
-/* Fixed columns: a table of thousands of rows is laid out from its first rows, quickly. */
-table.readings.all {
+/* Fixed columns: a table of thousands of rows is laid out from its first rows, quickly, and no cell widens its column. */
+table.readings {
   table-layout: fixed;
 }
 .col-photo {
@@ -491,7 +497,6 @@ table.readings.all {
 /* Not .photo: the field app's app.css lays out its Photo screen by that class at 900 px and wider. */
 .readings th.photo-name {
   vertical-align: top;
-  overflow-wrap: anywhere;
 }
 .readings td.run {
   vertical-align: top;
@@ -581,6 +586,9 @@ table.readings.all {
   .readings tbody {
     break-inside: avoid;
   }
+  .bulk h3 {
+    break-after: avoid;
+  }
   .readings thead th {
     position: static;
   }
@@ -597,21 +605,22 @@ table.readings.all {
   .readings td {
     padding: 3px 4px;
   }
-  .readings thead th {
+  /* The table's own size on paper, headings and reasons too. */
+  .readings thead th,
+  .readings td.why,
+  .readings .run .why {
     font-size: inherit;
   }
-  /* Fixed columns: a heading wider than its column breaks rather than run into the next. */
-  .readings.all thead th {
-    overflow-wrap: anywhere;
-  }
+  /* Wide enough for the longest word of each column (Negative, Comparison, Picture) with room to spare, as print
+     sets text a little wider than the screen. */
   .col-photo {
-    width: 13%;
+    width: 12%;
   }
   .col-run {
-    width: 14%;
+    width: 11%;
   }
   .col-gap {
-    width: 8%;
+    width: 9%;
   }
   .col-tube {
     width: 5.5%;
@@ -620,12 +629,12 @@ table.readings.all {
     width: 7.5%;
   }
   .col-call {
-    width: 8%;
-  }
-  .col-own {
     width: 9%;
   }
+  .col-own {
+    width: 9.5%;
+  }
   .col-verdict {
-    width: 11%;
+    width: 12%;
   }
 }

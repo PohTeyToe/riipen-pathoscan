@@ -33,6 +33,8 @@ interface Props {
   /** Go to the next photo to label, or the one before. */
   next: () => void
   prev: () => void
+  /** Picks from the list so far: one more is a pick, of this photo or another. */
+  picks: number
 }
 
 /**
@@ -42,7 +44,7 @@ interface Props {
  * (as it was, or turned round) has + and − on those two tubes, its sample numbers are filled in (fillFrom), and
  * the photo is read as any labelled in full. Else the samples are clicked by hand.
  */
-export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Props) {
+export function Label({ batch, item, where, zoomed, setZoomed, next, prev, picks }: Props) {
   // The photo, decoded before it is shown: nothing here can be done to a photo not yet on the screen.
   const [url, setUrl] = useState<string>()
   useEffect(() => {
@@ -81,8 +83,10 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
   const [byHand, setByHand] = useState(false)
   /** A click that changed nothing while samples are filled in. */
   const [locked, setLocked] = useState(false)
+  // The keys go to the step's heading whenever the photo or its step changes, or the photo is picked from the
+  // list: from there Enter means the step's main button. Nothing else moves them.
   const heading = useRef<HTMLHeadingElement>(null)
-  useEffect(() => heading.current?.focus({ preventScroll: true }), [stage, item.id])
+  useEffect(() => heading.current?.focus({ preventScroll: true }), [stage, item.id, picks])
 
   const n = tubes.length
   const readable = n >= MIN_TUBES && n <= LABELS.length
