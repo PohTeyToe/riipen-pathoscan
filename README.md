@@ -114,6 +114,7 @@ Phase 2 starts from this list.
 - Between a read and its stamp, Runs can show the run as "On this phone only" for a moment before "Not backed up yet". Each is true when shown.
 - The design limit: if the account record, its copy and the session are all lost while the runs survive, a phone whose runs never carried an owner is a new phone, and runs it started for one account become the next account's when read.
 - A phone used with two accounts stays stuck: no account can sign in. Recovery needs a way for PathoScan to help that keeps the runs on the phone, and a support address in the app.
+- The timer alarm and runs from another phone. A run carries its alarms (`steps[].alarm`) and sync sends the whole run. So a run pulled from a phone whose timer reached zero with no Stop rings here over the read-only result, and tapping Stop changes the run here, after which pulls leave it alone. Neither change decided this and no test covers it. Likely answer: a pulled run stays silent (`Guide.tsx` skips `alarms()` for a read-only run), with a test. Also, `stopAlarm` saves without telling sync, so a stopped alarm goes out on the next pass, not at once.
 - A deleted producer added again with the same address is a new account the phone refuses.
 - No sign-out or switching (below). Runs read before signing in stay on this phone only.
 - Who may change a run read on another phone; deleting runs and accounts (below).
