@@ -1,6 +1,5 @@
-// A guide timer's alarm, from the app itself: a beep that repeats until the grower stops it, the phone's buzz
-// where the browser has one, and a notification where the browser allows one. No server, so all of it runs in
-// this page, and only while the phone runs it. The screen wake lock keeps the phone from locking itself while a
+// A guide timer's alarm, from the app itself: a beep that repeats until the grower stops it, and the phone's buzz
+// where the browser has one. No server, so all of it runs in this page, and only while the phone runs it. The screen wake lock keeps the phone from locking itself while a
 // timer runs. Which alarm rings, if any, is Guide's to say, from the saved run; this file only makes it heard.
 //
 // Every phone feature here is optional and may be missing or throw: each is tried on its own (`attempt`), so a
@@ -11,7 +10,6 @@
 // sound, the screen says to tap, and the next tap anywhere lets it play again.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ios } from './install'
 
 /** Runs `f`, and shrugs off whatever it throws: a phone feature the browser lacks or refuses. */
 function attempt(f: () => unknown) {
@@ -36,11 +34,8 @@ function pattern(ctx: AudioContext) {
   return buf
 }
 
-/**
- * Starts the alarm for `step`: the beep on `audio`, the buzz, and a notification if the page is out of view
- * (another tab, or the screen just turned off) and the grower allowed them. Gives the function that stops it.
- */
-function ring(audio: AudioContext | undefined, step: string): () => void {
+/** Starts the alarm: the beep on `audio` and the buzz. Gives the function that stops it. */
+function ring(audio: AudioContext | undefined): () => void {
   const stops: (() => void)[] = []
   attempt(() => {
     const tone = audio!.createBufferSource()
@@ -61,13 +56,6 @@ function ring(audio: AudioContext | undefined, step: string): () => void {
   buzz()
   const buzzing = setInterval(buzz, 1400)
   stops.push(() => clearInterval(buzzing), () => navigator.vibrate(0))
-  attempt(() => {
-    if (document.visibilityState === 'hidden' && Notification.permission === 'granted')
-      void navigator.serviceWorker
-        .getRegistration()
-        .then((reg) => reg?.showNotification("Time's up", { body: step, tag: 'pathoscan-timer', requireInteraction: true }))
-        .catch(() => {})
-  })
   return () => stops.forEach(attempt)
 }
 
@@ -141,13 +129,10 @@ export function useAlarm(running: boolean, ringing: string | undefined) {
   }, [active, wake])
 
   useEffect(() => {
-    if (ringing !== undefined) return ring(audio.current, ringing)
+    if (ringing !== undefined) return ring(audio.current)
   }, [ringing])
 
-  /**
-   * In the tap on Start timer, while the browser counts it as a tap: lets the alarm play, and asks once, in
-   * context, to show a notification. Not on an iPhone: it can't run this page in the background to show one.
-   */
+  /** In the tap on Start timer, while the browser counts it as a tap: lets the alarm play. */
   const startTap = () => {
     wake()
     // A sound started in the tap, silent and a sample long: older iPhones play later sounds only after one.
@@ -157,7 +142,6 @@ export function useAlarm(running: boolean, ringing: string | undefined) {
       blip.connect(audio.current!.destination)
       blip.start()
     })
-    attempt(() => Notification.permission === 'default' && !ios && void Notification.requestPermission().catch(() => {}))
   }
 
   return { sound, awake: active ? !lost : 'wakeLock' in navigator, startTap }
