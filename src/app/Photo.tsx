@@ -11,8 +11,8 @@ import { getPhoto, saveRead, takePhoto } from './store'
 import { Bar, useArmed } from './ui'
 
 /**
- * The line under the ring count: while the count can't be read, why and what to do; else where to tap. A ring
- * goes exactly where the finger lands, so the line says to tap the liquid: a ring on a tube's empty top reads
+ * The line under the ring count: while the count can't be read, why and what to do; else how rings are fixed. A
+ * ring goes exactly where the finger lands, so the line says to tap the liquid: a ring on a tube's empty top reads
  * clear plastic, and the tube is held (reader.test.ts). Two lines beside Zoom in on a 360 px phone, as before.
  */
 export const ringsNote = (n: number) =>
@@ -20,7 +20,7 @@ export const ringsNote = (n: number) =>
     ? 'Too many rings. Tap the extra ones to remove them.'
     : n < MIN_TUBES
       ? "Too few rings. Tap each missed tube's liquid."
-      : 'Tap the liquid at the bottom of a tube.'
+      : 'Tap liquid to add a ring. Tap a ring to remove it.'
 
 /**
  * What the screen says after a tap that changed nothing at a stage: why, and what to do instead. Where the spot

@@ -6,8 +6,8 @@ describe('the line under the ring count', () => {
     for (const n of [11, 15]) expect(ringsNote(n)).toBe('Too many rings. Tap the extra ones to remove them.')
     for (const n of [0, 1, 2]) expect(ringsNote(n)).toBe("Too few rings. Tap each missed tube's liquid.")
   })
-  it('says to tap the liquid at the bottom of a tube while the count can be read, as a ring goes where the finger lands', () => {
-    for (const n of [3, 8, 10]) expect(ringsNote(n)).toBe('Tap the liquid at the bottom of a tube.')
+  it('says how rings are fixed while the count can be read, a tap on liquid to add one, as a ring goes where the finger lands', () => {
+    for (const n of [3, 8, 10]) expect(ringsNote(n)).toBe('Tap liquid to add a ring. Tap a ring to remove it.')
   })
 })
 

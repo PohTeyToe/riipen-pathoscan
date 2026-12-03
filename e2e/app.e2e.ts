@@ -2083,6 +2083,10 @@ test('8: a tap that does nothing says why in a plain sentence read out to screen
   // a finger wide, on a 360 px phone.
   await tapPhoto(page, size, [boxes[0].cx, boxes[0].cy])
   await heading('9 of 10 tubes')
+  // How rings are fixed, in sight beside Zoom in, in two lines as before it said to tap the liquid: no taller.
+  const line = page.getByText('Tap liquid to add a ring. Tap a ring to remove it.')
+  await expect(line).toBeVisible()
+  expect(await line.evaluate((p) => p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight))).toBeCloseTo(2, 1)
   const buttons = await Promise.all(['Retake', 'Undo', 'Read 7 samples'].map((name) => page.getByText(name, { exact: true }).locator('xpath=ancestor-or-self::*[contains(@class, "btn")][1]').boundingBox()))
   expect(buttons.every((b) => b!.y === buttons[0]!.y && b!.height === buttons[0]!.height && b!.width >= 64)).toBe(true)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
