@@ -2,13 +2,14 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { assays } from './assays'
 import type { Step } from './assays/assay'
 import { Photo } from './Photo'
-import { Result } from './Result'
+import { Result, STAYS_HERE } from './Result'
 import { attempt, useAlarm } from './alarm'
 import { currentStep, withStep, type Run } from './run'
 import { getRun, NewerRun, onAlarmStopped, setStepDone, startTimer, stopAlarm } from './store'
+import { fromServer, syncOn } from './sync'
 import { alarms, clock, howLong, LOUD_MS, nextZero, remainingMs, sessionClock } from './timer'
 import { Action, Bar, useArmed } from './ui'
-import { useOnVisible } from './visible'
+import { useOnRunsChange, useOnVisible } from './visible'
 
 const KEEP = 'Stay here, sound on. It rings at 0:00.'
 const TAP = 'Tap here so the timer can ring.'
@@ -37,6 +38,8 @@ export function Guide({ id }: { id: string }) {
       load()
     }, [time, load]),
   )
+  useOnRunsChange(load)
+  const readOnly = useReadOnly(saved)
 
   const assay = run && assays[run.assay]
   // The oldest alarm due shows on whatever screen of the run is up, as the warm-up runs on while the grower does the
@@ -94,6 +97,16 @@ export function Guide({ id }: { id: string }) {
       </Action>
     )
   const error = failed && <p className="alert">Couldn't save. Try again.</p>
+
+  // A run from another phone changed here (retaken, say): the result says so itself; the photo and the steps here.
+  const below = syncOn ? (
+    <>
+      {run.backup?.pulled && <p className="note">{STAYS_HERE}</p>}
+      {error}
+    </>
+  ) : (
+    error
+  )
   const step = assay.steps[i]
   const at = step && run.steps[step.id]
   // A stopped alarm's timer is done, whatever the clock says.
@@ -117,10 +130,23 @@ export function Guide({ id }: { id: string }) {
 
   return (
     <>
-      {run.read ? (
+      {syncOn && readOnly ? (
+        // A run read on another phone, pulled from the server, opens read only: its result, or while that phone
+        // retakes the photo, one line. Changed here since, it is this phone's copy, and opens as any other run.
+        run.read ? (
+          <Result run={run} assay={assay} act={act} note={note} error={error} readOnly />
+        ) : (
+          <div className="screen">
+            <Bar field={run.field} />
+            <main className="body">
+              <p className="lead">Being retaken on another phone</p>
+            </main>
+          </div>
+        )
+      ) : run.read ? (
         <Result run={run} assay={assay} act={act} note={note} error={error} />
       ) : i === -1 ? (
-        <Photo key={run.photoKey} run={run} assay={assay} act={act} back={back} note={note} error={error} />
+        <Photo key={run.photoKey} run={run} assay={assay} act={act} back={back} note={note} error={below} />
       ) : (
         <div className="screen guide">
           <Bar field={run.field} step={`Step ${i + 1} of ${assay.steps.length}`} />
@@ -133,7 +159,7 @@ export function Guide({ id }: { id: string }) {
             onStart={() => (alarm.unlock(), act(() => startTimer(run, step.id, time.now())))}
             onDone={() => act(() => setStepDone(run, step.id, true))}
             back={back()}
-            error={error}
+            error={below}
           />
         </div>
       )}
@@ -250,4 +276,23 @@ function useOverflows(el: HTMLElement | null) {
     return () => sizes.disconnect()
   }) // after every render, which can change what is inside
   return overflows
+}
+
+/**
+ * With sync on, whether `run` opens read only: pulled from another phone and still the server's copy. Read only
+ * too until that is worked out. With sync off, never, and the bundler drops the rest.
+ */
+const useReadOnly = syncOn ? useFromServer : (_: Run | null | undefined) => false
+function useFromServer(run: Run | null | undefined) {
+  const [known, setKnown] = useState<{ run: Run; serverCopy: boolean }>()
+  const pulled = !!run?.backup?.pulled
+  useEffect(() => {
+    if (!pulled || !run) return
+    let live = true
+    void fromServer(run).then((serverCopy) => live && setKnown({ run, serverCopy }))
+    return () => {
+      live = false
+    }
+  }, [pulled, run])
+  return pulled && (known?.run !== run || known.serverCopy)
 }

@@ -66,6 +66,29 @@ export interface Run {
   readerVersion: string
   /** The build (__APP_BUILD__, as Runs shows it) that read the photo. None on a run read before schema 6. */
   readBuild?: string
+  /**
+   * With sync on only, and never sent: the account the run is backed up to and what the server holds of it.
+   * Stored in the same write that saves the read while signed in, or with a run pulled from the server. A build
+   * with sync off never adds it and keeps it through its own changes, as it keeps any field.
+   */
+  backup?: Backup
+}
+
+/** Whether a run still has anything to send is worked out from the run and this, never stored (sync/state.ts). */
+export interface Backup {
+  /** The user id of the account this phone is bound to (sync/account.ts). */
+  owner: string
+  /**
+   * Read on another phone and pulled from the server: never sent from here. Read only here while it is the server's
+   * copy; once changed here (by a build without sync, say) it is this phone's copy, which no later pull replaces.
+   */
+  pulled?: true
+  /** The server row's version, for compare-and-set. Null until the server confirms a first push. */
+  version: number | null
+  /** The fingerprint of the document the server confirmed it holds (sync/state.ts). Null until then. */
+  doc: string | null
+  /** The id of the photo the server confirmed it holds (sync/backend.ts photoId). */
+  photo: string | null
 }
 
 export function newRun(assay: Assay, input: Pick<Run, 'field' | 'notes' | 'gps'>, now = Date.now(), id: string = crypto.randomUUID()): Run {
