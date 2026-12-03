@@ -10,7 +10,7 @@ import { alarms, clock, howLong, LOUD_MS, nextZero, remainingMs, sessionClock } 
 import { Action, Bar, useArmed } from './ui'
 import { useOnVisible } from './visible'
 
-const KEEP = 'Stay on this run. It rings at 0:00.'
+const KEEP = 'Stay here, sound on. It rings at 0:00.'
 const TAP = 'Tap here so the timer can ring.'
 const SET = "Set your phone's alarm too."
 
@@ -99,11 +99,12 @@ export function Guide({ id }: { id: string }) {
   // A stopped alarm's timer is done, whatever the clock says.
   const left = !step?.timerMin || at?.alarm === 'stopped' ? 0 : at?.timerStartedAt === undefined ? step.timerMin * 60_000 : remainingMs(at.timerStartedAt, step.timerMin, now)
   // One line, so every step still fits, and never a ring the page can't make. On every screen of the run while a timer
-  // runs, what the grower must do so it rings: a tap while one may let the sound play, else their phone's alarm, if
-  // the sound or the screen can't stay on. Else, under a step's own running timer, that it rings; or, for a timer the
-  // app before alarms started, which never rings, the phone's alarm.
+  // runs, what the grower must do so it rings (`need` in alarm.ts): a tap while one may let the sound play, else their
+  // phone's alarm, if the sound isn't playing or the screen isn't held on. Else, under a step's own running timer,
+  // that it rings, with the phone's sound on, as a phone on silent can mute it; or, for a timer the app before alarms
+  // started, which never rings, the phone's alarm.
   const counting = !!at && at.timerStartedAt !== undefined && left > 0
-  const must = running.length > 0 && (alarm.sound === 'tap' ? TAP : (alarm.sound === 'off' || !alarm.awake) && SET)
+  const must = running.length > 0 && alarm.need !== 'keep' && (alarm.need === 'tap' ? TAP : SET)
   const line = must || (counting && (at.alarm === 'set' ? KEEP : SET))
   const note =
     line === TAP ? (

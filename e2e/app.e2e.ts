@@ -961,7 +961,7 @@ const stopAlarm = (page: Page) => page.getByRole('button', { name: /Stop alarm/ 
 const stopNow = async (page: Page) => (await arm(page), await stopAlarm(page).click())
 
 /** The line under a step's own timer; what any screen of the run says while a timer runs and the grower must act. */
-const KEEP = 'Stay on this run. It rings at 0:00.'
+const KEEP = 'Stay here, sound on. It rings at 0:00.'
 const TAP = 'Tap here so the timer can ring.'
 const SET = "Set your phone's alarm too."
 const tapHere = (page: Page) => page.getByRole('button', { name: TAP })
@@ -1300,25 +1300,48 @@ test("where the browser can't keep the screen on, the phone's alarm line shows o
   await expect(page.getByText(SET)).toBeVisible()
 })
 
+/** Whether `line` takes one line on screen: no taller than it is kept from wrapping. */
+const oneLine = (line: Locator) =>
+  line.evaluate((el: HTMLElement) => {
+    const height = el.getBoundingClientRect().height
+    el.style.whiteSpace = 'nowrap'
+    const unwrapped = el.getBoundingClientRect().height
+    el.style.whiteSpace = ''
+    return height <= unwrapped + 0.5
+  })
+
+// TAP shows after a reload, before any tap: so after each Start timer, which is a tap, the page is reloaded. KEEP shows
+// only under a step's own running timer.
 for (const [line, options] of [
   [SET, { wakeLock: false }],
   [TAP, { sound: 'waits' }],
+  [KEEP, {}],
 ] as const)
-  test(`while a timer runs, "${line}" shows on every screen of the run, and every guide step still fits a 360 x 740 and a 375 x 667 phone, the Photo screen and the result keep their place`, async ({ page }) => {
+  test(`while a timer runs, "${line}" shows on one line on every screen of the run it is for, and every guide step still fits a 360 x 740 and a 375 x 667 phone, the Photo screen and the result keep their place`, async ({ page }) => {
     test.setTimeout(180_000)
     await fakePhone(page, options)
     await page.goto('/app.html')
     await newRun(page, 'Line')
     await walkGuide(page, async (at) => {
+      const started = at.endsWith('its timer started')
+      if (line === TAP && started) {
+        await page.reload()
+        await expect(page.getByRole('button', { name: 'Done' })).toBeVisible()
+        await arm(page)
+      }
+      const shows = line === KEEP ? started : !/^step [12]$/.test(at)
       for (const [width, height] of [
         [360, 740],
         [375, 667],
       ]) {
         await page.setViewportSize({ width, height })
         await checkStep(page, `${at}, ${width} x ${height}`, { fits: true })
-        if (!/^step [12]$/.test(at)) await expect(page.getByText(line), `${at}, ${width} x ${height}`).toBeInViewport({ ratio: 1 })
+        if (!shows) continue
+        await expect(page.getByText(line), `${at}, ${width} x ${height}`).toBeInViewport({ ratio: 1 })
+        expect(await oneLine(page.getByText(line)), `${at}, ${width} x ${height}: on one line`).toBe(true)
       }
     })
+    if (line === KEEP) return
     const photo = syntheticPhoto('row', { seed: 12 })
     for (const stage of ['before the photo', 'rings', 'result']) {
       if (stage === 'rings') await page.locator('input[type=file]').setInputFiles(photo.file)
@@ -1330,6 +1353,7 @@ for (const [line, options] of [
         await page.setViewportSize({ width, height })
         const at = `${stage}, ${width} x ${height}`
         await expect(page.getByText(line), at).toBeVisible()
+        expect(await oneLine(page.getByText(line)), `${at}: on one line`).toBe(true)
         await expect(page.getByRole('heading', { level: 1 }), at).toBeInViewport({ ratio: 1 })
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${at}: the page scrolls sideways`).toBeLessThanOrEqual(0)
         if (stage === 'before the photo') expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), `${at}: the page scrolls`).toBeLessThanOrEqual(0)
@@ -1535,18 +1559,53 @@ for (const wakeLock of [false, true])
     expect(errors).toEqual([])
   })
 
-test("where a tap doesn't let the page's sound play, the line says to set the phone's alarm from that tap on; after a reload it asks for a tap once, and after one that fails says the phone's alarm again", async ({ page }) => {
-  await fakePhone(page, { sound: 'refuses' })
-  await toWarmUp(page, 'Refused')
+for (const sound of ['refuses', 'waits'] as const)
+  test(`where a tap doesn't let the page's sound play, its ask ${sound === 'refuses' ? 'refused at once' : 'never answered'}, the line says to set the phone's alarm from that tap on; after a reload it asks for a tap once, and after one that fails says the phone's alarm again; at zero the alarm shows unheard, promising nothing`, async ({ page }) => {
+    await fakePhone(page, { sound })
+    await toWarmUp(page, 'Refused')
+    // The tap on Start timer tried, whatever the ask to play does later.
+    await startTimer(page)
+    await expect(page.getByText(SET)).toBeVisible()
+    for (const line of [TAP, KEEP]) await expect(page.getByText(line)).toHaveCount(0)
+    await done(page, 3)
+    await expect(page.getByText(SET)).toBeVisible()
+    // A reload: nothing has been tried since, so a tap might still let it play.
+    await page.reload()
+    await expect(page.getByText(`Step 3 of ${steps}`)).toBeVisible()
+    await tapHere(page).click()
+    await expect(page.getByText(SET)).toBeVisible()
+    await expect(tapHere(page)).toHaveCount(0)
+    await page.clock.runFor('20:00')
+    await expect(panel(page)).toContainText('Warm up the PathoBox')
+    expect(await phoneLog(page)).toMatchObject({ playing: 1, audible: 0, sound: ['suspended'] })
+    for (const line of [TAP, KEEP]) await expect(page.getByText(line)).toHaveCount(0)
+  })
+
+test("while the wake lock is asked for and not yet granted, the line says to set the phone's alarm; it says the timer rings only once the lock is held, and not after the phone lets go of it", async ({ page }) => {
+  await fakePhone(page, { slowLock: true })
+  await toWarmUp(page, 'Lock on its way')
   await startTimer(page)
+  await expect.poll(async () => (await phoneLog(page)).asking).toBe(1)
+  expect(await phoneLog(page)).toMatchObject({ locks: 0, sound: ['running'] })
+  await expect(page.getByText(SET)).toBeVisible()
+  for (const line of [TAP, KEEP]) await expect(page.getByText(line)).toHaveCount(0)
+  await page.evaluate(() => (window as unknown as { grantLocks: () => void }).grantLocks())
+  await expect(page.getByText(KEEP)).toBeVisible()
+  await expect(page.getByText(SET)).toHaveCount(0)
+  await page.evaluate(() => (window as unknown as { dropLocks: () => void }).dropLocks())
+  await expect(page.getByText(SET)).toBeVisible()
+  await expect(page.getByText(KEEP)).toHaveCount(0)
+})
+
+test("a page sound closed while a timer runs can't play again: the line says to set the phone's alarm, and never asks for a tap", async ({ page }) => {
+  await fakePhone(page)
+  await toWarmUp(page, 'Closed')
+  await startTimer(page)
+  await expect.poll(async () => (await phoneLog(page)).sound).toEqual(['running'])
+  await page.evaluate(() => (window as unknown as { sounds: AudioContext[] }).sounds[0].close())
   await expect(page.getByText(SET)).toBeVisible()
   for (const line of [TAP, KEEP]) await expect(page.getByText(line)).toHaveCount(0)
   await done(page, 3)
-  await expect(page.getByText(SET)).toBeVisible()
-  // A reload: nothing has been tried since, so a tap might still let it play.
-  await page.reload()
-  await expect(page.getByText(`Step 3 of ${steps}`)).toBeVisible()
-  await tapHere(page).click()
   await expect(page.getByText(SET)).toBeVisible()
   await expect(tapHere(page)).toHaveCount(0)
 })
