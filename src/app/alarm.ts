@@ -5,8 +5,9 @@
 // Every phone feature here is optional and may be missing or throw: each is tried on its own (`attempt`), so a
 // failure costs only that feature, never the screen, the timer or the way to stop the sound.
 //
-// Browsers play sound only after a tap. The tap on Start timer lets this page play from then on. A reload loses
-// that, and so can a return from the background on an iPhone, until the next tap on Guide's button for it.
+// Browsers play sound only after a tap. The tap on Start timer lets this page play from then on, and so does the tap
+// on Stop alarm. A reload loses that, and so can a return from the background on an iPhone, until the next tap on
+// Guide's button for it.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -104,31 +105,38 @@ function useWakeLock(want: boolean) {
 /**
  * The alarm for the run on screen. While a timer is `running` or an alarm is `loud`, the screen stays on and the
  * sound ready, and `loud` is heard; the sound rests while there is neither, and closes with the screen. Says whether
- * it can play now (`sound`) and whether the screen stays on (`awake`). `unlock` goes in a tap.
+ * the page's sound plays (`sound` 'on'), may play after a tap ('tap'), or can't ('off': the browser has none for the
+ * page, or a tap didn't let it play), and whether the screen stays on (`awake`). `unlock` goes in a tap.
  */
 export function useAlarm(running: boolean, loud: boolean) {
   const audio = useRef<AudioContext>(undefined)
-  const [sound, setSound] = useState(false)
+  const [sound, setSound] = useState<'on' | 'tap' | 'off'>('tap')
   const active = running || loud
   const awake = useWakeLock(active)
 
   // Makes the page's sound if need be and asks it to play, with a silent sound a sample long, as older iPhones
-  // play later sounds only after one. In a tap this lets it play; outside one it may not.
-  const unlock = useCallback(() => {
+  // play later sounds only after one. In a tap this lets it play, or it can't; outside one it may not, which says
+  // nothing. Paused later, as an iPhone back from the background does, a tap may let it play again.
+  const play = useCallback((tap: boolean) => {
     attempt(() => {
-      if (!audio.current) (audio.current = new AudioContext()).addEventListener('statechange', (e) => setSound((e.target as AudioContext).state === 'running'))
-      void audio.current.resume().catch(() => {})
+      if (!audio.current) (audio.current = new AudioContext()).addEventListener('statechange', (e) => setSound((e.target as AudioContext).state === 'running' ? 'on' : 'tap'))
     })
+    const ctx = audio.current
+    if (!ctx) return setSound('off')
+    const settled = () => setSound((was) => (ctx.state === 'running' ? 'on' : tap ? 'off' : was))
+    // Asked at once, in the tap itself, as an iPhone needs; a refusal, thrown or not, settles it all the same.
+    new Promise<void>((done) => done(ctx.resume())).then(settled, settled)
     attempt(() => {
-      const blip = audio.current!.createBufferSource()
-      blip.buffer = audio.current!.createBuffer(1, 1, audio.current!.sampleRate)
-      blip.connect(audio.current!.destination)
+      const blip = ctx.createBufferSource()
+      blip.buffer = ctx.createBuffer(1, 1, ctx.sampleRate)
+      blip.connect(ctx.destination)
       blip.start()
     })
   }, [])
+  const unlock = useCallback(() => play(true), [play])
   useEffect(() => () => attempt(() => void audio.current?.close().catch(() => {})), [])
 
-  useEffect(() => (active ? unlock() : attempt(() => void audio.current?.suspend().catch(() => {}))), [active, unlock])
+  useEffect(() => (active ? play(false) : attempt(() => void audio.current?.suspend().catch(() => {}))), [active, play])
 
   useEffect(() => {
     if (loud) return ring(audio.current)

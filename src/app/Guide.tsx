@@ -4,14 +4,22 @@ import type { Step } from './assays/assay'
 import { Photo } from './Photo'
 import { Result } from './Result'
 import { attempt, useAlarm } from './alarm'
-import { currentStep, type Run } from './run'
+import { currentStep, withStep, type Run } from './run'
 import { getRun, NewerRun, onAlarmStopped, setStepDone, startTimer, stopAlarm } from './store'
-import { alarms, clock, howLong, LOUD_MS, remainingMs, sessionClock } from './timer'
+import { alarms, clock, howLong, LOUD_MS, nextZero, remainingMs, sessionClock } from './timer'
 import { Action, Bar, useArmed } from './ui'
 import { useOnVisible } from './visible'
 
+const KEEP = 'Stay on this run. It rings at 0:00.'
+const TAP = 'Tap here so the timer can ring.'
+const SET = "Set your phone's alarm too."
+
 export function Guide({ id }: { id: string }) {
-  const [run, setRun] = useState<Run | null>()
+  const [saved, setRun] = useState<Run | null>()
+  // Alarms stopped on this page: stopped here at once, whatever their save does. One whose save failed shows again
+  // only once the page is reloaded.
+  const [hushed, setHushed] = useState<string[]>([])
+  const run = saved && hushed.reduce((r, step) => withStep(r, step, { alarm: 'stopped' }), saved)
   const [failed, setFailed] = useState(false)
   // Saved by a newer version of the app (another tab updated): only Reload, offered above, can open it.
   const [newer, setNewer] = useState(false)
@@ -36,10 +44,10 @@ export function Guide({ id }: { id: string }) {
   const { running, due } = run && assay && !newer ? alarms(run, assay, now) : { running: [], due: [] }
   const ringing = due[0]
   const loud = !!ringing && now - ringing.end < LOUD_MS
-  // While a timer runs or an alarm shows, the time each second, and at the next zero too: a page out of view gets
-  // its repeating timers once a minute at most, but a single one on time.
-  const ticking = running.length + due.length > 0
-  const next = Math.min(...running.map((t) => t.end))
+  // While any timer runs, its alarm set or not, or an alarm shows, the time each second, and at the next zero too: a
+  // page out of view gets its repeating timers once a minute at most, but a single one on time.
+  const next = run && assay && !newer ? nextZero(run, assay, now) : Infinity
+  const ticking = next < Infinity || due.length > 0
   useEffect(() => {
     if (!ticking) return
     const tick = () => setNow(time.now())
@@ -90,17 +98,20 @@ export function Guide({ id }: { id: string }) {
   const at = step && run.steps[step.id]
   // A stopped alarm's timer is done, whatever the clock says.
   const left = !step?.timerMin || at?.alarm === 'stopped' ? 0 : at?.timerStartedAt === undefined ? step.timerMin * 60_000 : remainingMs(at.timerStartedAt, step.timerMin, now)
-  // One line, so every step still fits: on every screen of the run while a timer runs, what the grower must do so it
-  // rings, if anything; else, under a step's own timer, yet to start or running, that it rings.
-  const own = !!step?.timerMin && (at?.timerStartedAt === undefined || running.some((t) => t.step === step))
-  const must = running.length > 0 && (!alarm.sound ? 'tap' : !alarm.awake && 'set')
+  // One line, so every step still fits, and never a ring the page can't make. On every screen of the run while a timer
+  // runs, what the grower must do so it rings: a tap while one may let the sound play, else their phone's alarm, if
+  // the sound or the screen can't stay on. Else, under a step's own running timer, that it rings; or, for a timer the
+  // app before alarms started, which never rings, the phone's alarm.
+  const counting = !!at && at.timerStartedAt !== undefined && left > 0
+  const must = running.length > 0 && (alarm.sound === 'tap' ? TAP : (alarm.sound === 'off' || !alarm.awake) && SET)
+  const line = must || (counting && (at.alarm === 'set' ? KEEP : SET))
   const note =
-    must === 'tap' ? (
+    line === TAP ? (
       <button type="button" className="link tap" onClick={alarm.unlock}>
-        Tap here so the timer can ring.
+        {TAP}
       </button>
     ) : (
-      (must || own) && <p className="note">{must ? "Set your phone's alarm too." : 'Stay on this run. It rings at 0:00.'}</p>
+      line && <p className="note">{line}</p>
     )
 
   return (
@@ -125,15 +136,23 @@ export function Guide({ id }: { id: string }) {
           />
         </div>
       )}
-      {ringing && <Alarm key={ringing.step.id} step={ringing.step} ago={loud ? undefined : howLong(now - ringing.end)} onStop={() => act(() => stopAlarm(run, ringing.step.id))} />}
+      {ringing && (
+        <Alarm
+          key={ringing.step.id}
+          step={ringing.step}
+          ago={loud ? undefined : howLong(now - ringing.end)}
+          // The tap lets the sound play too, so an alarm due after this one is heard after a reload.
+          onStop={() => (alarm.unlock(), setHushed((h) => [...h, ringing.step.id]), act(() => stopAlarm(run, ringing.step.id)))}
+        />
+      )}
     </>
   )
 }
 
 /**
  * A timer's alarm, a modal dialog over the run: nothing behind it takes a tap or a key until it is stopped. Stop
- * takes a tap a second after it shows (useArmed), so a double tap stops only the first, then has focus. `ago`: how
- * long since its zero, once it no longer rings out loud.
+ * takes a tap a second after it shows (useArmed), so a double tap stops only the first, then has focus. Once it
+ * goes, the heading of the screen behind has focus. `ago`: how long since its zero, once it no longer rings out loud.
  */
 function Alarm({ step, ago, onStop }: { step: Step; ago?: string; onStop: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -145,6 +164,16 @@ function Alarm({ step, ago, onStop }: { step: Step; ago?: string; onStop: () => 
   useEffect(() => {
     if (armed) stop.current?.focus()
   }, [armed])
+  // Gone, it leaves focus nowhere, and WebKit's Tab then goes nowhere either; unless the next alarm took it already.
+  useEffect(
+    () => () => {
+      const heading = document.querySelector<HTMLElement>('.screen h1')
+      if (!heading || (document.activeElement && document.activeElement !== document.body)) return
+      heading.tabIndex = -1
+      heading.focus({ preventScroll: true })
+    },
+    [],
+  )
   return (
     <dialog ref={dialog} className="alarm" aria-label="Time's up" onCancel={(e) => e.preventDefault()} onClose={open}>
       <p className="up">Time's up</p>

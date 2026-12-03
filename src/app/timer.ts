@@ -24,6 +24,15 @@ export function alarms(run: Run, assay: Assay, now: number) {
   return { running: set.filter((t) => t.end > now), due: set.filter((t) => t.end <= now).sort((a, b) => a.end - b.end) }
 }
 
+/** The next zero of any timer the run has running, its alarm set or not: Infinity once none runs. */
+export function nextZero(run: Run, assay: Assay, now: number) {
+  const ends = assay.steps.flatMap((step) => {
+    const at = run.steps[step.id]?.timerStartedAt
+    return step.timerMin === undefined || at === undefined ? [] : [at + step.timerMin * 60_000]
+  })
+  return Math.min(...ends.filter((end) => end > now))
+}
+
 /** "19:05". Rounds up, so a running timer shows 0:00 only once it is done. */
 export function clock(ms: number): string {
   const s = Math.ceil(ms / 1000)

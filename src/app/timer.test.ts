@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { sclerotinia } from './assays/sclerotinia'
 import { newRun, withStep } from './run'
-import { alarms, clock, howLong, LOUD_MS, remainingMs, sessionClock } from './timer'
+import { alarms, clock, howLong, LOUD_MS, nextZero, remainingMs, sessionClock } from './timer'
 
 const MIN = 60_000
 
@@ -97,6 +97,14 @@ describe('which alarms run and which are due, from the saved run and the time al
     const before = started(start, undefined, { preheat: undefined })
     expect(alarms(before, sclerotinia, start + MIN)).toEqual({ running: [], due: [] })
     expect(alarms(before, sclerotinia, start + 60 * MIN)).toEqual({ running: [], due: [] })
+  })
+
+  it("gives the next zero of any running timer, a timer the app before alarms started too, as the guide counts it down by that", () => {
+    const before = started(start, start + 5 * MIN, { preheat: undefined })
+    expect(nextZero(fresh, sclerotinia, start)).toBe(Infinity)
+    expect(nextZero(before, sclerotinia, start + MIN)).toBe(start + 20 * MIN)
+    expect(nextZero(before, sclerotinia, start + 20 * MIN)).toBe(start + 35 * MIN)
+    expect(nextZero(before, sclerotinia, start + 35 * MIN)).toBe(Infinity)
   })
 
   it('runs a timer whose start the phone clock moved back past, never due, and one stopped is never running', () => {
