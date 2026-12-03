@@ -335,6 +335,21 @@ h1 {
   border-color: var(--alert);
   color: var(--alert);
 }
+/* With sync on: an email address is one long word, so in the sign-in screen and the backup lines it wraps
+   anywhere rather than run off a phone's screen. */
+.signin,
+.backup {
+  overflow-wrap: anywhere;
+}
+.runs .unsent {
+  grid-row: 4;
+  grid-column: 2;
+  justify-self: end;
+  margin-top: 4px;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  color: var(--alert);
+}
 
 /* Form */
 .choice {

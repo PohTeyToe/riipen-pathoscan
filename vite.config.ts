@@ -1,5 +1,5 @@
 import { execSync } from 'node:child_process'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
@@ -44,8 +44,17 @@ const appGraph: Plugin = {
   },
 }
 
-export default defineConfig({
-  define: { __APP_BUILD__: JSON.stringify(BUILD) },
+/**
+ * The server sync uses, from VITE_SYNC_URL and VITE_SYNC_KEY in the environment or, with `--mode sync`, in
+ * .env.sync (the local Supabase). Null, sync off, unless both are set: src/app/sync/index.ts.
+ */
+function syncServer(mode: string) {
+  const env = loadEnv(mode, process.cwd(), 'VITE_SYNC_')
+  return env.VITE_SYNC_URL && env.VITE_SYNC_KEY ? { url: env.VITE_SYNC_URL, key: env.VITE_SYNC_KEY } : null
+}
+
+export default defineConfig(({ mode }) => ({
+  define: { __APP_BUILD__: JSON.stringify(BUILD), __SYNC__: JSON.stringify(syncServer(mode)) },
   plugins: [
     react(),
     appGraph,
@@ -72,4 +81,4 @@ export default defineConfig({
   },
   server: { port: 5102, strictPort: true },
   preview: { port: 5102, strictPort: true },
-})
+}))

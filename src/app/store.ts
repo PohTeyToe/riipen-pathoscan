@@ -1,16 +1,19 @@
-// Runs live in IndexedDB on the phone. Nothing leaves it.
+// Runs live in IndexedDB on the phone. Nothing leaves it, unless the app was built with sync on (sync/index.ts)
+// and the grower is signed in when a run is read: then sync/sync.ts backs that run up, every later change included.
 // Photos get their own database: idb-keyval makes one object store per database.
 //
-// A run is written whole only when it is created. Every later change is a read-modify-write in one
-// transaction that touches only its own field, so a second, stale tab can't erase progress. Every change
-// names the take of the run's photo that its screen was drawn from, and is refused once the run is on another
-// take, so a stale tab can't change a newer photo's result or reopen the guide of a run retaken since.
+// A run is written whole only when it is created or pulled from the server. Every later change is a
+// read-modify-write in one transaction that touches only its own field, so a second, stale tab can't erase
+// progress. Every change names the take of the run's photo that its screen was drawn from, and is refused once
+// the run is on another take, so a stale tab can't change a newer photo's result or reopen the guide of a run
+// retaken since.
 
-import { createStore, del, get, set, update, values, type UseStore } from 'idb-keyval'
+import { createStore, del, get, keys, promisifyRequest, set, update, values, type UseStore } from 'idb-keyval'
 import type { Region } from '../lib/find'
 import type { RunRead } from '../lib/readers'
 import type { Role } from '../lib/synth'
-import { READER_VERSION, SCHEMA, tally, upgrade, withStep, type Run, type StoredRun, type Tap } from './run'
+import { READER_VERSION, SCHEMA, tally, upgrade, withStep, type Backup, type Run, type StoredRun, type Tap } from './run'
+import { account, type Account } from './sync/account'
 import { needReload } from './update'
 
 let db: UseStore | undefined
@@ -87,8 +90,13 @@ async function change(seen: Seen, edit: (run: Run) => Run | null): Promise<boole
     done = next !== null
     return next ?? run
   })
+  if (done) changed?.()
   return done
 }
+
+let changed: (() => void) | undefined
+/** Hears of every change stored here: sync sends it a second later. */
+export const watchChanges = (f: () => void) => void (changed = f)
 
 /** A read run's guide is over: a stale tab still on a step or on the photo can't reopen or restart one. */
 export const setStepDone = (seen: Seen, step: string, done: boolean) => change(seen, (run) => (run.read ? null : withStep(run, step, { done })))
@@ -128,12 +136,18 @@ export async function takePhoto(seen: Seen, jpeg: Blob, wanted = () => true): Pr
  * the read comes to under treatAt (none: no advice) and the build that read it. Refused (false) if the run is
  * already read.
  */
-export const saveRead = (seen: Seen, regions: Region[], roles: Role[], read: RunRead, treatAt: number | undefined) =>
-  change(seen, (run) => {
+export const saveRead = (seen: Seen, regions: Region[], roles: Role[], read: RunRead, treatAt: number | undefined) => {
+  // With sync on, the account the run is backed up to is asked now, at the read; the read is stored without waiting
+  // for the answer, as before sync, and joins that account in a write of its own just after (join).
+  const owner = __SYNC__ ? account() : undefined
+  const saved = change(seen, (run) => {
     if (run.read || !run.photoKey) return null
     const taps = roles.map(() => null)
     return { ...run, regions, roles, read, taps, readerVersion: READER_VERSION, readBuild: __APP_BUILD__, ...tally(read, roles, taps, treatAt) }
   })
+  if (owner) joining = Promise.all([joining, join(seen, saved, owner)]).then(() => {})
+  return saved
+}
 
 /**
  * Back to the photo step for a new photo, a new take: the photo is deleted, with its rings, its read and the
@@ -162,4 +176,91 @@ export const setTap = (seen: Seen, i: number, tap: Tap) =>
 /** Ask the browser not to clear our data under storage pressure. Safe to call on every run. */
 export async function askPersist(): Promise<void> {
   if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist()
+}
+
+// What sync uses. None of it is reached with sync off.
+
+let joining = Promise.resolve()
+/**
+ * Once read `seen` is stored, it joins `owner`, the account signed in as the phone's when it was read: backed up to
+ * it from then on. Left on this phone only if no one was, if it was retaken or joined another since, or if this
+ * write fails; Runs then counts it as on this phone only.
+ */
+async function join(seen: Seen, saved: Promise<boolean>, owner: Promise<Account | null>) {
+  try {
+    const [done, account] = await Promise.all([saved, owner])
+    if (done && account) await change(seen, (run) => (run.read && !run.backup ? { ...run, backup: { owner: account.id, version: null, doc: null, photo: null } } : null))
+  } catch {
+    // Left on this phone only, as said.
+  }
+}
+/** Resolves once every read stored so far in this tab has joined its account or been left on this phone. */
+export const joined = () => joining
+
+/** The channel that says runs changed under the screens: a pulled run stored, or a pass of sync over. Runs and Guide reload on it. */
+export const CHANGES = 'pathoscan-runs'
+export function announce() {
+  const channel = new BroadcastChannel(CHANGES)
+  channel.postMessage(null)
+  channel.close()
+}
+
+/** Every run as stored, as old or as new as it is. */
+export const storedRuns = () => values<StoredRun>(runs())
+/** The keys of every photo on this phone. */
+export const photoKeys = async () => new Set((await keys(photos())).map(String))
+
+/** What the server holds of a run: its version and document, or that it is deleted there. */
+export interface Pulled {
+  version: number
+  doc: StoredRun | null
+  deleted: boolean
+  /** The fingerprint of `doc` (sync/state.ts). */
+  fingerprint: string | null
+}
+
+/**
+ * Stores what the server holds of run `id`, of account `owner`, in one transaction, by these rules. A run pulled
+ * before and changed here since is this phone's copy: left as it is, whatever the server holds. Deleted there: the
+ * local run goes, whatever it holds. A run read here stays as it is, and notes the version and document the server
+ * holds, so a change the server lacks goes out on the next push. Otherwise (no copy here, the server's copy pulled
+ * before, or a document from a newer app) the server's copy is stored, marked pulled: never sent from here, and
+ * from a newer app hidden until Reload (`newer`). Then a local photo the run no longer names is deleted.
+ */
+export async function putPulled(id: string, owner: string, row: Pulled, serverCopy: (run: StoredRun) => Promise<boolean>): Promise<void> {
+  // Whether the copy here is still the server's (sync/state.ts serverCopy) needs a fingerprint, which can't be worked
+  // out inside the transaction: the copy is taken now, and replaced only if the run is still exactly it then.
+  const before = await get<StoredRun>(id, runs())
+  const copy = before && (await serverCopy(before)) ? JSON.stringify(before) : undefined
+  let local: StoredRun | undefined
+  let kept: StoredRun | undefined
+  await runs()('readwrite', (store) => {
+    const read = store.get(id)
+    return new Promise<void>((done, fail) => {
+      read.onerror = () => fail(read.error)
+      read.onsuccess = () => {
+        local = read.result
+        const server = { version: row.version, doc: row.fingerprint }
+        if (local?.backup?.pulled && JSON.stringify(local) !== copy) kept = local
+        else if (row.deleted || !row.doc) kept = undefined
+        else if (local && !local.backup?.pulled && row.doc.schema <= SCHEMA) kept = local.backup ? { ...local, backup: { ...local.backup, ...server } } : local
+        else kept = { ...row.doc, backup: { owner, pulled: true, ...server, photo: null } }
+        if (!kept) store.delete(id)
+        else if (kept !== local) store.put(kept, id)
+        done(promisifyRequest(store.transaction))
+      }
+    })
+  })
+  if (local?.photoKey && local.photoKey !== kept?.photoKey) await del(local.photoKey, photos())
+  announce()
+}
+
+/** Notes what the server confirmed it holds of run `id`. Not a change: nothing else in the run moves. */
+export const confirmBackup = (id: string, server: Partial<Pick<Backup, 'version' | 'doc' | 'photo'>>) =>
+  rewrite(id, (run) => (run.backup ? { ...run, backup: { ...run.backup, ...server } } : run))
+
+/** Keeps a photo downloaded for run `runId`, unless the run names another photo by the time it is stored. */
+export async function keepPhoto(runId: string, key: string, jpeg: Blob): Promise<void> {
+  await set(key, { type: jpeg.type, bytes: await jpeg.arrayBuffer() } satisfies StoredPhoto, photos())
+  if ((await get<StoredRun>(runId, runs()))?.photoKey !== key) await del(key, photos())
 }

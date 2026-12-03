@@ -1,0 +1,43 @@
+{
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  // The local Supabase that sync is built and tested against (npx supabase start). Anything not set here has the
+  // CLI's default: https://supabase.com/docs/guides/local-development/cli/config
+  "project_id": "pathoscan",
+
+  "api": { "port": 54321, "schemas": ["public"], "extra_search_path": ["public", "extensions"], "max_rows": 1000 },
+  "db": { "port": 54322, "major_version": 17, "seed": { "enabled": false } },
+
+  // Codes land in Mailpit's inbox at http://127.0.0.1:54324, which the end-to-end tests read.
+  "local_smtp": { "enabled": true, "port": 54324 },
+
+  // The photos bucket and its rules are in supabase/migrations.
+  "storage": { "enabled": true, "file_size_limit": "5MiB", "vector": { "enabled": false } },
+
+  "auth": {
+    "enabled": true,
+    "site_url": "http://localhost:5102",
+    // Invite only: an admin creates each producer with the admin API. "If this config is disabled, only existing
+    // users can sign in."
+    "enable_signup": false,
+    "enable_anonymous_sign_ins": false,
+    // The end-to-end tests send a code for each sign-in. A real project's limit comes from its email sender.
+    "rate_limit": { "email_sent": 1000 },
+    "email": {
+      "enabled": true,
+      "enable_confirmations": false,
+      "otp_length": 6,
+      "otp_expiry": 900,
+      "max_frequency": "1s",
+      // The code alone, no link: a link opened from Mail on an iPhone signs in Safari, not the installed app.
+      "template": {
+        "magic_link": { "subject": "Your PathoScan code", "content_path": "./supabase/templates/code.html" }
+      }
+    }
+  },
+
+  // Not used by the app.
+  "realtime": { "enabled": false },
+  "studio": { "enabled": false },
+  "edge_runtime": { "enabled": false },
+  "analytics": { "enabled": false }
+}

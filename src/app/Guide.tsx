@@ -2,12 +2,13 @@ import { useCallback, useEffect, useId, useLayoutEffect, useState, type ReactNod
 import { assays } from './assays'
 import type { Step } from './assays/assay'
 import { Photo } from './Photo'
-import { Result } from './Result'
+import { Result, STAYS_HERE } from './Result'
 import { currentStep, type Run } from './run'
 import { getRun, NewerRun, setStepDone, startTimer } from './store'
+import { fromServer, syncOn } from './sync'
 import { clock, remainingMs, sessionClock, type SessionClock } from './timer'
 import { Action, Bar } from './ui'
-import { useOnVisible } from './visible'
+import { useOnRunsChange, useOnVisible } from './visible'
 
 export function Guide({ id }: { id: string }) {
   const [run, setRun] = useState<Run | null>()
@@ -24,6 +25,8 @@ export function Guide({ id }: { id: string }) {
       load()
     }, [time, load]),
   )
+  useOnRunsChange(load)
+  const readOnly = useReadOnly(run)
 
   const assay = run && assays[run.assay]
   // Each screen opens at its top. Left where the last one was scrolled to, a result opened from a tall photo
@@ -64,8 +67,30 @@ export function Guide({ id }: { id: string }) {
     )
   const error = failed && <p className="alert">Couldn't save. Try again.</p>
 
+  // A run read on another phone, pulled from the server, opens read only: its result, or while that phone retakes
+  // the photo, one line. Changed here since, it is this phone's copy, and opens as any other run.
+  if (syncOn && readOnly)
+    return run.read ? (
+      <Result run={run} assay={assay} act={act} error={error} readOnly />
+    ) : (
+      <div className="screen">
+        <Bar field={run.field} />
+        <main className="body">
+          <p className="lead">Being retaken on another phone</p>
+        </main>
+      </div>
+    )
   if (run.read) return <Result run={run} assay={assay} act={act} error={error} />
-  if (i === -1) return <Photo key={run.photoKey} run={run} assay={assay} act={act} back={back} error={error} />
+  // A run from another phone changed here (retaken, say): the result says so itself; the photo and the steps here.
+  const below = syncOn ? (
+    <>
+      {run.backup?.pulled && <p className="note">{STAYS_HERE}</p>}
+      {error}
+    </>
+  ) : (
+    error
+  )
+  if (i === -1) return <Photo key={run.photoKey} run={run} assay={assay} act={act} back={back} error={below} />
   const step = assay.steps[i]
 
   return (
@@ -79,7 +104,7 @@ export function Guide({ id }: { id: string }) {
         onStart={() => act(() => startTimer(run, step.id, time.now()))}
         onDone={() => act(() => setStepDone(run, step.id, true))}
         back={back()}
-        error={error}
+        error={below}
       />
     </div>
   )
@@ -161,4 +186,23 @@ function useNow(time: SessionClock, ticking: boolean) {
     return () => clearInterval(t)
   }, [time, ticking])
   return now
+}
+
+/**
+ * With sync on, whether `run` opens read only: pulled from another phone and still the server's copy. Read only
+ * too until that is worked out. With sync off, never, and the bundler drops the rest.
+ */
+const useReadOnly = syncOn ? useFromServer : (_: Run | null | undefined) => false
+function useFromServer(run: Run | null | undefined) {
+  const [known, setKnown] = useState<{ run: Run; serverCopy: boolean }>()
+  const pulled = !!run?.backup?.pulled
+  useEffect(() => {
+    if (!pulled || !run) return
+    let live = true
+    void fromServer(run).then((serverCopy) => live && setKnown({ run, serverCopy }))
+    return () => {
+      live = false
+    }
+  }, [pulled, run])
+  return pulled && (known?.run !== run || known.serverCopy)
 }

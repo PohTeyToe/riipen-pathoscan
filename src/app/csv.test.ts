@@ -88,6 +88,12 @@ describe('a CSV cell', () => {
 })
 
 describe('the run CSV', () => {
+  it('is byte for byte the same for a backed-up run: what sync notes of it is not in it', () => {
+    const backup = { owner: 'user-1', pulled: true as const, version: 3, doc: 'f'.repeat(64), photo: 'p' }
+    const run = readRun(['pos', 'held', 'neg', 'neg', 'pos', 'neg', 'neg', 'neg'], { 3: 'pos' }, 'ok', { readBuild: 'c8341d3' })
+    expect(runCsv({ ...run, backup })).toBe(runCsv(run))
+  })
+
   it('has a BOM, a header and one row per tube in label order, run fields on every row', () => {
     const rows = table(readRun(['pos', 'pos', 'neg', 'neg', 'pos', 'neg', 'neg', 'neg'], {}, 'ok', { gps: { lat: 52.123456, lon: -106.654321, acc: 8.6 }, readBuild: 'f631ef9' }))
     expect(rows).toHaveLength(10)

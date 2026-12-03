@@ -1,15 +1,18 @@
 node_modules/
 dist/
 dist-webkit/
+dist-sync/
 .vercel/
 _review_screenshots/
 data/private/
 *.log
 .env
 .env.*
+!.env.sync
 *.tsbuildinfo
 
 .vercel
 PRODUCT.md
 test-results/
 playwright-report/
+dist-swap/

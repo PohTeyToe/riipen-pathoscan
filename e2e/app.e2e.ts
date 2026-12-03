@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url'
 import { devices, expect, test, webkit, type Browser, type Locator, type Page } from '@playwright/test'
 import jpegjs from 'jpeg-js'
 import { PNG } from 'pngjs'
-import { darken as darkenBy, liquidCentre, makeRun, photograph, render, type Conditions, type Img, type Lamp, type Layout } from '../src/lib/synth'
+import { liquidCentre, makeRun, render } from '../src/lib/synth'
+import { arm, label, newRun, readPhoto, steps, syntheticPhoto, tapPhoto, walkGuide, type Pt } from './flow'
 
 // run.ts imports package.json, which this runner can't load, so its reader version is read from the source.
 const READER_VERSION = readFileSync(new URL('../src/app/run.ts', import.meta.url), 'utf8').match(/READER_VERSION = '([^']+)'/)![1]
@@ -130,49 +131,6 @@ test('the field app installs its service worker, works offline and keeps a timer
   expect(errors).toEqual([])
 })
 
-type Pt = [number, number]
-
-/**
- * A synthetic run from the demo's own renderer, as a camera file, laid out as a row, two rows of five, a row
- * tilted 12 degrees, or a small row on a big sheet (tubes 23 px apart, so a ring's button reaches over its
- * neighbours). Seed 0: two positives and one tube the reader holds, the paper short of clipping. `tubes` are
- * the liquid centres in the photo, in label order: +, −, then 1 to 8. `cond` pins the run's light as makeRun
- * does; `lamp`: a lamp of that colour temperature at one edge of the photo (`from`, the left by default),
- * fading to daylight at the far edge, or with 0 a plain shade, 15% darker there; `ev`: stops added to the
- * run's exposure; `darken`: stops the photo is darkened by after the camera clipped it. All as
- * scripts/lamp-sweep.ts makes them (synth.ts photograph and darken). `edit` changes the camera's pixels. `above`:
- * rows of paper added above the tubes, for a photo taller than the layout's own.
- */
-function syntheticPhoto(
-  layout: Layout = 'row',
-  {
-    seed = 0,
-    cond,
-    lamp,
-    from = 'left',
-    ev = 0,
-    darken = 0,
-    edit,
-    above = 0,
-  }: { seed?: number; cond?: Conditions; lamp?: number; from?: Lamp['from']; ev?: number; darken?: number; edit?: (img: Img, tubes: Pt[]) => void; above?: number } = {},
-) {
-  const run = makeRun(seed, 'typical', cond)
-  run.ev += ev
-  const shot = photograph(run, layout, lamp === undefined ? undefined : { kelvin: lamp, from })
-  let img = darken ? darkenBy(shot.img, darken) : shot.img
-  let tubes = shot.tubes
-  if (above) {
-    const data = new Uint32Array(img.width * (img.height + above)).fill(new Uint32Array(img.data.buffer)[0])
-    data.set(new Uint32Array(img.data.buffer), img.width * above)
-    img = { width: img.width, height: img.height + above, data: new Uint8ClampedArray(data.buffer) }
-    tubes = tubes.map(([x, y]) => [x, y + above])
-  }
-  edit?.(img, tubes)
-  const png = new PNG({ width: img.width, height: img.height })
-  png.data = Buffer.from(img.data.buffer)
-  return { file: { name: 'tubes.png', mimeType: 'image/png', buffer: PNG.sync.write(png) }, size: [img.width, img.height] as Pt, tubes, run }
-}
-
 /** The exported CSV, downloaded: its rows by column name. */
 async function exportCsv(page: Page) {
   await page.evaluate(() => Object.defineProperty(navigator, 'canShare', { value: undefined, configurable: true }))
@@ -182,25 +140,6 @@ async function exportCsv(page: Page) {
   const csv = readFileSync((await (await downloaded).path())!, 'utf8')
   const [head, ...rows] = csv.slice(1).trimEnd().split('\r\n').map((line) => line.split(','))
   return (name: string) => rows.map((r) => r[head.indexOf(name)])
-}
-
-/** A finger's tap on the photo, at a point in its pixels, scrolled into view first as a grower would. */
-async function tapPhoto(page: Page, size: Pt, [x, y]: Pt) {
-  const svg = page.locator('.shot svg')
-  const box = (await svg.boundingBox())!
-  // Playwright fails the click if anything else, such as a ring's button, would take the tap at that point.
-  await svg.click({ position: { x: (x * box.width) / size[0], y: (y * box.height) / size[1] } })
-}
-
-/** Taps every tube in label order and goes on to the result. */
-async function label(page: Page, photo: ReturnType<typeof syntheticPhoto>) {
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(page.getByText('Tap the tubes in order: +, −, then 1 to 8.')).toBeVisible()
-  for (const [i, tube] of photo.tubes.entries()) {
-    await tapPhoto(page, photo.size, tube)
-    await expect(page.getByRole('heading', { name: `${i + 1} of 10 labelled`, exact: true })).toBeVisible()
-  }
-  await page.getByRole('button', { name: 'Continue' }).click()
 }
 
 test('a run goes from the guide to a photo, rings, labels tapped in order and a saved result that opens offline', async ({ page, context }) => {
@@ -303,26 +242,6 @@ test('a run goes from the guide to a photo, rings, labels tapped in order and a 
   await context.setOffline(false)
 })
 
-/** Steps in the Sclerotinia guide. */
-const steps = 9
-
-/** A new run, on its first guide step, with a fake clock on the page (in step with real time until arm moves it). */
-async function newRun(page: Page, field: string) {
-  await page.clock.install()
-  await page.getByRole('link', { name: 'New run' }).click()
-  await page.getByLabel('Field name').fill(field)
-  await page.getByRole('button', { name: 'Start run' }).click()
-  await expect(page.getByText(`Step 1 of ${steps}`)).toBeVisible()
-}
-
-/**
- * Moves the page's clock on past the wait before a new screen's buttons take a tap (useArmed in ui.tsx: two frames,
- * then a second), so a test doesn't spend real seconds on it. That wait starts when the page runs the new screen's
- * effects, which can be after the test already sees the screen (often in WebKit), so the clock moves on again
- * until no button is still waiting.
- */
-const arm = (page: Page) => expect.poll(async () => (await page.clock.runFor(1100), page.locator('[data-arming]').count())).toBe(0)
-
 const browserName = (page: Page) => page.context().browser()!.browserType().name()
 
 /**
@@ -387,24 +306,6 @@ async function checkStep(page: Page, at: string, { fits = false, byHand = false 
   await expect.poll(scrolled, { message: `${at}: End doesn't scroll the step` }).toBeGreaterThanOrEqual(got.end.scrolled - 1.5)
   await page.keyboard.press('Home')
   await expect.poll(scrolled, { message: `${at}: Home doesn't scroll the step` }).toBeLessThanOrEqual(1.5)
-}
-
-/** The guide steps on screen now, and the screen after Start timer on a timer step, checked by `check`. Ends on the Photo screen. */
-async function walkGuide(page: Page, check: (at: string) => Promise<void>) {
-  for (let i = 1; i <= steps; i++) {
-    await expect(page.getByText(`Step ${i} of ${steps}`)).toBeVisible()
-    await check(`step ${i}`)
-    await arm(page)
-    if (await page.getByRole('button', { name: 'Start timer' }).isVisible()) {
-      await page.getByRole('button', { name: 'Start timer' }).click()
-      await expect(page.getByRole('button', { name: 'Done' })).toBeVisible()
-      // Once Done takes a tap: while it waits, Tab in WebKit goes nowhere.
-      await arm(page)
-      await check(`step ${i}, its timer started`)
-    }
-    await page.getByRole('button', { name: 'Done' }).click()
-  }
-  await expect(page.getByRole('heading', { name: 'Take photo', exact: true })).toBeVisible()
 }
 
 /**
@@ -587,6 +488,82 @@ test('the second tap of a double tap, even a slow one, never acts on the screen 
   await expect(page.getByRole('link', { name: 'Done' })).toHaveCount(1)
   await expect(result).toBeVisible()
   expect(page.url()).toContain('#/run/')
+})
+
+/**
+ * Makes the page's reads of a run slow or failing where a test says, as a busy phone's can be. Each later read of
+ * the runs database outside a write takes the next of `window.reads`: 'hold' keeps its answer until
+ * `window.release()`, 'fail' fails at once. `window.failWrite` makes the next write of a run fail as a full phone's
+ * does. Writes themselves are never held.
+ */
+async function slowReads(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { reads: string[]; release?: () => void; failWrite?: boolean }
+    w.reads = []
+    const { get, put } = IDBObjectStore.prototype
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+      if (this.transaction.db.name !== 'pathoscan-field' || !w.failWrite) return put.apply(this, args)
+      w.failWrite = false
+      throw new DOMException('The phone is full', 'QuotaExceededError')
+    }
+    IDBObjectStore.prototype.get = function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['get']>) {
+      const request = get.apply(this, args)
+      if (this.transaction.db.name !== 'pathoscan-field' || this.transaction.mode !== 'readonly') return request
+      const next = w.reads.shift()
+      if (next === 'fail') throw new DOMException('A read that failed', 'UnknownError')
+      if (next === 'hold') {
+        // The answer comes, and is passed on only on release.
+        const own = Object.getOwnPropertyDescriptor(IDBRequest.prototype, 'onsuccess')!
+        Object.defineProperty(request, 'onsuccess', {
+          get: () => own.get!.call(request),
+          set: (answer: (e: Event) => void) => own.set!.call(request, (e: Event) => void (w.release = () => answer.call(request, e))),
+        })
+      }
+      return request
+    }
+  })
+}
+const nextReads = (page: Page, reads: string[]) => page.evaluate((reads) => ((window as unknown as { reads: string[] }).reads = reads), reads)
+const held = (page: Page) => expect.poll(() => page.evaluate(() => !!(window as unknown as { release?: () => void }).release)).toBe(true)
+const release = (page: Page) => page.evaluate(() => (window as unknown as { release: () => void }).release())
+const comeBack = (page: Page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+
+test('a tap that saved shows its step and clears the save warning, though a reload started after it failed meanwhile', async ({ page }) => {
+  await page.goto('/app.html')
+  await newRun(page, 'Slow phone')
+  await arm(page)
+  await slowReads(page)
+  // Done is stored; the read of the run after it is slow.
+  await nextReads(page, ['hold'])
+  await page.getByRole('button', { name: 'Done' }).click()
+  await held(page)
+  // The app comes back into view and reloads the run, and that read fails.
+  await nextReads(page, ['fail'])
+  await comeBack(page)
+  await expect(page.getByText("Couldn't save. Try again.")).toBeVisible()
+  // The tap's read comes in: its step shows, and its success clears the warning.
+  await release(page)
+  await expect(page.getByText(`Step 2 of ${steps}`)).toBeVisible()
+  await expect(page.getByText("Couldn't save. Try again.")).toHaveCount(0)
+})
+
+test('a tap that saved on a second try clears the save warning, though a reload started after it showed the step first', async ({ page }) => {
+  await page.goto('/app.html')
+  await newRun(page, 'Full phone')
+  await arm(page)
+  await slowReads(page)
+  await page.evaluate(() => ((window as unknown as { failWrite: boolean }).failWrite = true))
+  await page.getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByText("Couldn't save. Try again.")).toBeVisible()
+  // The second try is stored; the read after it is slow, and a reload shows the next step meanwhile.
+  await nextReads(page, ['hold'])
+  await page.getByRole('button', { name: 'Done' }).click()
+  await held(page)
+  await comeBack(page)
+  await expect(page.getByText(`Step 2 of ${steps}`)).toBeVisible()
+  await release(page)
+  await expect(page.getByText("Couldn't save. Try again.")).toHaveCount(0)
+  await expect(page.getByText(`Step 2 of ${steps}`)).toBeVisible()
 })
 
 /** Shows or hides the page, as switching apps or tabs does. Headless, a page is always in view, so its state is set here. */
@@ -774,6 +751,32 @@ test('a run saved mid-guide by the 8-step app opens on its cool-down, each timer
   await page.getByRole('button', { name: 'Back' }).click()
   await expect(page.getByRole('heading', { name: 'Run the test', exact: true })).toBeVisible()
   await expect(page.getByRole('timer')).toHaveText("Time's up")
+})
+
+test("with localStorage refused, a run part-way through the guide opens and goes on after a reload, stored in the same shape as ever", async ({ page }) => {
+  // A browser that refuses localStorage: every call throws. The app keeps nothing there with sync off, so nothing
+  // about a run may depend on it.
+  await page.addInitScript(() => {
+    for (const m of ['getItem', 'setItem', 'removeItem', 'clear', 'key'] as const)
+      Storage.prototype[m] = () => {
+        throw new DOMException('The operation is insecure.', 'SecurityError')
+      }
+  })
+  await page.goto('/app.html')
+  await newRun(page, 'No local storage')
+  await arm(page)
+  await page.getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByText(`Step 2 of ${steps}`)).toBeVisible()
+  const id = runId(page)
+  await page.reload()
+  await expect(page.getByText(`Step 2 of ${steps}`)).toBeVisible()
+  await arm(page)
+  if (await page.getByRole('button', { name: 'Start timer' }).isVisible()) await page.getByRole('button', { name: 'Start timer' }).click()
+  await arm(page)
+  await page.getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByText(`Step 3 of ${steps}`)).toBeVisible()
+  expect(Object.keys(await storedRun(page, id)).sort()).toEqual(['appVersion', 'assay', 'createdAt', 'field', 'id', 'notes', 'readerVersion', 'schema', 'steps', 'take', 'taps'])
+  expect(await storedRun(page, id)).toMatchObject({ schema: 6 })
 })
 
 test('a run saved by a newer version of the app is left alone, and Reload is offered', async ({ page }) => {
@@ -1035,21 +1038,6 @@ for (const [light, lamp, from] of [
     expect(wrong.filter((kind) => kind !== 'unchanged')).toEqual([])
     expect(calls[3]).not.toBe('Negative')
   })
-
-/**
- * Takes a photo for the run on the Photo screen, taps a ring onto each tube the finder missed, as a grower
- * would, and labels them: the read result.
- */
-async function readPhoto(page: Page, photo: ReturnType<typeof syntheticPhoto>) {
-  await page.locator('input[type=file]').setInputFiles(photo.file)
-  await expect(page.getByRole('heading', { name: /tubes$/ })).toBeVisible()
-  // The rings are drawn once the photo has loaded, which in WebKit can be after the heading shows.
-  await expect(page.locator('.shot svg')).toBeVisible()
-  const rings = await page.locator('.shot ellipse').evaluateAll((els) => els.map((e) => [Number(e.getAttribute('cx')), Number(e.getAttribute('cy'))]))
-  for (const tube of photo.tubes) if (!rings.some(([x, y]) => Math.hypot(x - tube[0], y - tube[1]) < 30)) await tapPhoto(page, photo.size, tube)
-  await expect(page.getByRole('heading', { name: '10 tubes', exact: true })).toBeVisible()
-  await label(page, photo)
-}
 
 /** The reader's calls the export gives, against each tube's truth: the tubes called wrong, by kind. */
 async function wrongCalls(page: Page, photo: ReturnType<typeof syntheticPhoto>) {

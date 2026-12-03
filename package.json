@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 5102 --strictPort",
+    "dev:sync": "vite --mode sync --port 5102 --strictPort",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 5102 --strictPort",
     "typecheck": "tsc --noEmit",
@@ -17,6 +18,7 @@
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.0",
     "@fontsource/nanum-pen-script": "^5.3.0",
+    "@supabase/supabase-js": "^2.120.0",
     "idb-keyval": "^6.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
@@ -31,6 +33,7 @@
     "fake-indexeddb": "^6.2.8",
     "jpeg-js": "^0.4.4",
     "pngjs": "^7.0.0",
+    "supabase": "^3.5.0",
     "tsx": "^4.19.0",
     "typescript": "~5.9.3",
     "vite": "^8.3.4",
