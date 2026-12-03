@@ -3269,7 +3269,7 @@ test('a timer started on the last app before alarms counts down after the update
   const root = fileURLToPath(new URL('..', import.meta.url))
   const dist = join(root, project.metadata.dist)
   const build = (dir: string, id: string) => execSync(`npx vite build --outDir ${dist} --emptyOutDir`, { cwd: dir, env: { ...process.env, APP_BUILD: id }, stdio: 'ignore' })
-  // c8341d3, live until alarms: its phone app is the one growers have.
+  // c8341d3: the last phone app before alarms, the one growers have.
   const before = mkdtempSync(join(tmpdir(), 'pathoscan-c8341d3-'))
   let current = false
   try {
