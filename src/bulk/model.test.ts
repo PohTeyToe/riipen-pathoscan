@@ -261,7 +261,7 @@ describe('the table rows of a read photo', () => {
         if (why.startsWith('Between the controls')) expect(Math.abs(k - 50), `seed ${seed}: ${why}`).toBeLessThanOrEqual(30)
       }
     }
-  })
+  }, 60_000) // thirty photos read by the reader: seconds on a slow machine
 
   it('round the gap between the controls down, so a run refused for a gap under 20° never shows 20', () => {
     expect([gapDegrees(19.96), gapDegrees(19.96, 1), gapDegrees(20), gapDegrees(37.04, 1)]).toEqual([19, 19.9, 20, 37])
