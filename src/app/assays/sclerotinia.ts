@@ -73,7 +73,7 @@ export const sclerotinia: Assay = {
     {
       id: 'shade',
       title: 'Shade the tubes before the photo',
-      body: 'When the 30 minutes are up, take the tubes out of the PathoBox. Lay all ten in a row on white paper, POS and NEG too, out of direct sun and in even shade.',
+      body: "When the 30 minutes are up, take the tubes out of the PathoBox. Lay all ten in a row on white paper, POS and NEG too, out of direct sun and in even shade. Keep the phone's flash off for the photo.",
       image: { src: shade, alt: 'A hand keeps the sun off the tubes lying on white paper, labelled +, − and 1.' },
     },
     {

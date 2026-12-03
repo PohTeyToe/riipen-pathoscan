@@ -210,7 +210,7 @@ export function Photo({ run, assay, act, back, note, error }: Props) {
         <Bar field={run.field} step="Photo" />
         <main className="body">
           <h1>Take photo</h1>
-          <p className="lead">All the tubes, + and − too, on white paper, in shade.</p>
+          <p className="lead">All the tubes, + and − too, on white paper, in shade. Flash off.</p>
           {note}
           {status}
           {error}
