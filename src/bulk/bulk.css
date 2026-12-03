@@ -1,0 +1,595 @@
+/* The bulk reader, for a laptop. The field app's colours, type and photo rings (app.css), laid out for a wide
+   screen: the queue, the photo as large as the screen allows, and the steps beside it; or the table. */
+
+.bulk {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  font-size: 1rem;
+}
+.bulk h1 {
+  font-size: 1.5rem;
+  font-stretch: 100%;
+}
+.bulk h2 {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+.bulk h3 {
+  margin: 28px 0 8px;
+  font-size: 1.25rem;
+}
+.bulk p {
+  margin: 0;
+}
+.bulk .lead {
+  font-size: 1.125rem;
+}
+.bulk .quiet {
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.bulk .note {
+  font-weight: 500;
+}
+.bulk .alert {
+  color: var(--alert);
+  font-weight: 700;
+}
+
+/* Buttons: plain, laptop-sized; the step's main one filled. A key that does the same is shown in it. */
+.bulk button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 2px solid var(--ultra);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ultra);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.bulk button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+/* The rings' own buttons over the photo stay as app.css draws them: see-through. */
+.bulk .hits button {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+.bulk button.primary {
+  background: var(--ultra);
+  color: var(--on-ultra);
+}
+.bulk button.link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  text-decoration: underline;
+  font-weight: 600;
+}
+.bulk button.danger {
+  color: var(--alert);
+}
+kbd {
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+/* Header: title and the privacy line, the two views, and the work under way. */
+/* One row whatever the counts say, so the photo below never moves under the pointer as photos open. */
+.top {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 24px;
+  padding: 10px 24px;
+  border-bottom: 2px solid var(--ink);
+}
+.top .brand {
+  margin-right: 6px;
+}
+.private {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.tabs {
+  display: flex;
+  gap: 8px;
+}
+.tabs button[aria-pressed='true'] {
+  background: var(--ultra);
+  color: var(--on-ultra);
+}
+.tabs .tab-count {
+  font-weight: 500;
+  opacity: 0.85;
+}
+.progress {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  min-width: 0;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.progress > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.progress progress {
+  flex: none;
+  width: 120px;
+  accent-color: var(--ultra);
+}
+.added,
+.lost {
+  padding: 8px 24px;
+  border-bottom: 1px solid var(--rule);
+}
+
+/* The page won't start, or has stopped: why, and at most a reload. */
+.bulk.stopped {
+  gap: 16px;
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 48px 24px;
+}
+.bulk.stopped p {
+  font-size: 1.125rem;
+}
+.bulk.stopped button {
+  align-self: flex-start;
+}
+.added {
+  font-weight: 600;
+}
+
+/* No photos yet: one place to drop them. */
+.empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.drop {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 40rem;
+  padding: 48px;
+  border: 3px dashed var(--rule);
+  border-radius: 16px;
+  text-align: center;
+}
+.add {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+}
+.dropping {
+  position: fixed;
+  inset: 12px;
+  display: grid;
+  place-items: center;
+  border: 4px dashed var(--ultra);
+  border-radius: 16px;
+  background: color-mix(in oklch, var(--paper) 85%, transparent);
+  font-size: 1.5rem;
+  font-weight: 800;
+  pointer-events: none;
+}
+
+/* Labelling: the queue, the photo, and the steps. */
+.work {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 17rem minmax(0, 1fr);
+  min-height: 0;
+}
+.queue {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 12px;
+  border-right: 2px solid var(--ink);
+}
+.queue .add {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.queue ol {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.queue li button {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 32px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--ink);
+  font-weight: 500;
+  font-size: 0.875rem;
+  text-align: start;
+}
+.queue li button[aria-current] {
+  background: var(--ultra);
+  color: var(--on-ultra);
+}
+.queue .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.queue .state {
+  flex: none;
+  font-weight: 600;
+  opacity: 0.75;
+}
+.queue .label .state {
+  color: var(--ultra);
+  opacity: 1;
+}
+.queue [aria-current] .state {
+  color: inherit;
+}
+.queue .error .state {
+  color: var(--alert);
+  opacity: 1;
+}
+
+.label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24rem;
+  min-height: 0;
+}
+.label.idle {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 32px;
+}
+.stage {
+  min-height: 0;
+  display: grid;
+}
+.wait {
+  place-self: center;
+  font-weight: 600;
+}
+/* The photo as large as its box allows at its own shape, so a click maps to the same point of it. */
+.bulk .shot {
+  margin: 0;
+  padding: 16px;
+  min-height: 0;
+  container-type: size;
+}
+.bulk .frame {
+  width: calc(var(--zoom, 1) * min(100cqw, 100cqh * var(--ratio)));
+  margin-inline: auto;
+}
+.bulk .shot svg {
+  cursor: crosshair;
+}
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 16px 20px;
+  overflow-y: auto;
+  border-left: 1px solid var(--rule);
+}
+.panel .where {
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.panel .file {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.panel h2:focus {
+  outline: none;
+}
+.panel .miss:empty {
+  display: none;
+}
+.panel .miss {
+  color: var(--alert);
+  font-weight: 700;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.panel .buttons.nav {
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+}
+/* Samples filled in from the last photo: said plainly, with the way back to labelling by hand. */
+.filled {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  border: 3px solid var(--ultra);
+  border-radius: 10px;
+  font-weight: 600;
+}
+.calls ol {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 2px 16px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.calls .tube {
+  display: inline-block;
+  min-width: 1.5em;
+  font-weight: 800;
+}
+
+/* The readings. */
+.readings-view {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px 48px;
+}
+.table .summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 72rem;
+}
+.tally {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 4px 0;
+}
+.tally div {
+  min-width: 10rem;
+  padding: 8px 14px;
+  border: 2px solid var(--rule);
+  border-radius: 8px;
+}
+.tally dt {
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+.tally dd {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.tally .missed,
+.tally .differ {
+  border-color: var(--alert);
+  color: var(--alert);
+}
+.report {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 2px solid var(--rule);
+  border-radius: 8px;
+}
+.report h3 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+.report > ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.report ul ul {
+  margin: 2px 0 0;
+  padding-left: 1.25em;
+  font-weight: 500;
+}
+.report .warn > strong {
+  color: var(--alert);
+}
+/* The first few lines of each kind on the screen; all of them printed, as paper has no download. */
+.report ul ul li:nth-child(n + 5):not(.more) {
+  display: none;
+}
+table.readings {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+/* Fixed columns: a table of thousands of rows is laid out from its first rows, quickly. */
+table.readings.all {
+  table-layout: fixed;
+}
+.col-photo {
+  width: 13rem;
+}
+.col-run {
+  width: 12.5rem;
+}
+.col-gap {
+  width: 5.5rem;
+}
+.col-tube {
+  width: 3.5rem;
+}
+.col-picture {
+  width: 4.5rem;
+}
+.col-place {
+  width: 8rem;
+}
+.col-call {
+  width: 6rem;
+}
+.col-own {
+  width: 7.5rem;
+}
+.col-verdict {
+  width: 10rem;
+}
+.readings th,
+.readings td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--rule);
+  text-align: start;
+  vertical-align: middle;
+}
+.readings thead th {
+  position: sticky;
+  top: -20px;
+  z-index: 1;
+  background: var(--paper);
+  border-bottom: 2px solid var(--ink);
+  font-size: 0.8125rem;
+  vertical-align: bottom;
+}
+.readings tbody {
+  border-top: 2px solid var(--ink);
+}
+/* Not .photo: the field app's app.css lays out its Photo screen by that class at 900 px and wider. */
+.readings th.photo-name {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.readings td.run {
+  vertical-align: top;
+}
+.readings .run .why {
+  display: block;
+  font-size: 0.875rem;
+}
+.readings tbody.failed .run .why {
+  color: var(--alert);
+}
+.readings .num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.readings .tube {
+  font-weight: 800;
+  text-align: center;
+}
+.readings img {
+  display: block;
+  height: 48px;
+  width: auto;
+  max-width: 64px;
+  object-fit: contain;
+}
+.readings .call.pos {
+  font-weight: 800;
+}
+.readings .call.held {
+  font-style: italic;
+}
+.readings td.why {
+  font-size: 0.875rem;
+}
+.readings tr.missed {
+  background: color-mix(in oklch, var(--alert) 16%, var(--paper));
+}
+.readings tr.differ {
+  background: color-mix(in oklch, var(--alert) 7%, var(--paper));
+}
+.readings tr.missed .verdict,
+.readings tr.differ .verdict {
+  color: var(--alert);
+  font-weight: 800;
+}
+.readings select {
+  font: inherit;
+  padding: 2px 4px;
+}
+.printonly {
+  display: none;
+}
+
+@media print {
+  .bulk {
+    height: auto;
+    display: block;
+  }
+  .tabs,
+  .progress,
+  .added,
+  .lost,
+  .noprint,
+  .bulk .noprint,
+  .readings button.link + .quiet {
+    display: none;
+  }
+  .readings-view {
+    overflow: visible;
+    padding: 0;
+  }
+  .readings select {
+    display: none;
+  }
+  .printonly {
+    display: inline;
+  }
+  .report ul ul li:nth-child(n + 5):not(.more) {
+    display: list-item;
+  }
+  .readings button.link {
+    text-decoration: none;
+    color: var(--ink);
+  }
+  .readings tbody {
+    break-inside: avoid;
+  }
+  .readings thead th {
+    position: static;
+  }
+  .bulk .readings,
+  .bulk .summary {
+    font-size: 9pt;
+  }
+  .readings img {
+    height: 32px;
+  }
+}
