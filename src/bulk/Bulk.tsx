@@ -189,7 +189,7 @@ export function Bulk({ batch }: { batch: Batch }) {
         </p>
       )}
       {state.failed && (
-        <div className="alert failed" role="alert">
+        <div className="alert save-failed" role="alert">
           <p>{state.failed}</p>
           <button type="button" onClick={() => batch.retry()}>
             Try again

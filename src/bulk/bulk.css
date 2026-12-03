@@ -143,20 +143,20 @@ kbd {
 }
 .added,
 .lost,
-.failed {
+.save-failed {
   padding: 8px 24px;
   border-bottom: 1px solid var(--rule);
 }
-.failed {
+.save-failed {
   display: flex;
   align-items: center;
   gap: 16px;
   border-bottom: 3px solid var(--alert);
 }
-.failed p {
+.save-failed p {
   max-width: 72rem;
 }
-.failed button {
+.save-failed button {
   flex: none;
 }
 
@@ -379,7 +379,7 @@ kbd {
   margin-block: auto;
 }
 .offer figure {
-  min-height: 150px;
+  min-height: 110px;
 }
 .crop {
   border: 1px solid var(--rule);
@@ -481,7 +481,7 @@ table.readings.all {
   width: 13rem;
 }
 .col-run {
-  width: 14rem;
+  width: 12.5rem;
 }
 .col-gap {
   width: 5.5rem;
@@ -493,7 +493,7 @@ table.readings.all {
   width: 4.5rem;
 }
 .col-place {
-  width: 6.5rem;
+  width: 8rem;
 }
 .col-call {
   width: 6rem;
@@ -523,7 +523,8 @@ table.readings.all {
 .readings tbody {
   border-top: 2px solid var(--ink);
 }
-.readings th.photo {
+/* Not .photo: the field app's app.css lays out its Photo screen by that class at 900 px and wider. */
+.readings th.photo-name {
   vertical-align: top;
   overflow-wrap: anywhere;
 }
@@ -590,7 +591,7 @@ table.readings.all {
   .progress,
   .added,
   .lost,
-  .failed,
+  .save-failed,
   .noprint,
   .readings button.link + .quiet {
     display: none;

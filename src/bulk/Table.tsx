@@ -264,7 +264,7 @@ const PhotoRows = memo(
           <tr key={r.i} className={r.verdict}>
             {k === 0 && (
               <>
-                <th scope="rowgroup" rowSpan={rows.length} className="photo">
+                <th scope="rowgroup" rowSpan={rows.length} className="photo-name">
                   <button type="button" className="link" onClick={() => open(item.id)}>
                     {item.path}
                   </button>

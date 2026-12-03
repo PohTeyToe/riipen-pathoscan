@@ -237,25 +237,23 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
         {offered && (
           <div className="offer" role="status">
             <p>
-              <strong>Labels from the last photo</strong> ({offered.from.name}) are drawn on this one. To use them, click the positive control (+) on the photo, where it really is:
+              <strong>Labels from {offered.from.name}</strong> are drawn on this photo. Click the positive control (+) where it really is:
             </p>
             <ul>
-              <li>where the labels put +: the photo is read with them;</li>
-              {offered.turned && <li>at the other end, if the rack was turned round: the photo is read with them turned round too;</li>}
-              <li>anywhere else: that tube is +, and you label the rest by hand.</li>
+              <li>on the + drawn: read with these labels</li>
+              {offered.turned && <li>at the other end: read with them turned round, as for a rack turned round</li>}
+              <li>anywhere else: that tube is +, and you label the rest</li>
             </ul>
-            <p className="quiet">
-              Only the controls are checked this way. Samples in a different order with the controls in place can't be seen, so this works only if your sample numbers follow the rack's order.
-            </p>
+            <p className="quiet">Only + is checked. Samples moved with the controls in place can't be seen: number samples in the rack's order.</p>
             <div className="controls">
               <figure>
                 <Crop url={url} region={tubes[offered.order[0]]} item={item} />
-                <figcaption>Offered as + positive control</figcaption>
+                <figcaption>+ as drawn</figcaption>
               </figure>
               {offered.turned && (
                 <figure>
                   <Crop url={url} region={tubes[offered.turned[0]]} item={item} />
-                  <figcaption>+ if the rack was turned round</figcaption>
+                  <figcaption>+ turned round</figcaption>
                 </figure>
               )}
             </div>
@@ -365,7 +363,7 @@ function Calls({ item }: { item: Item }) {
 }
 
 /** A tube cut from the kept photo, with a little paper round it, fitted in a CROP_PX box. */
-const CROP_PX = 120
+const CROP_PX = 84
 function Crop({ url, region, item }: { url?: string; region?: Region; item: Item }) {
   if (!url || !region) return null
   const [w, h] = [(region.x1 - region.x0) * 1.5 + 8, (region.y1 - region.y0) * 1.25 + 8]
