@@ -5,11 +5,10 @@ import { findRings, readTubes, ROLES } from '../app/reader'
 import {
   browserOf,
   commonFolder,
-  confirmOffer,
   differences,
   fileMatcher,
   judge,
-  offerFrom,
+  fillFrom,
   ownResult,
   parseCsv,
   readResults,
@@ -297,7 +296,7 @@ describe('the table as a CSV', () => {
     expect(lines[1].split(',').slice(0, 2)).toEqual(["'=cmd.jpg", 'POS'])
     expect(lines[2].split(',')[1]).toBe('NEG')
     expect(lines[3]).toContain(",Positive,")
-    expect(lines[3]).toContain("As the last photo's, + confirmed")
+    expect(lines[3]).toContain(',"Samples as on the last photo, + and − clicked",')
     expect(lines[3].endsWith(',2,abc1234,Firefox 140.0')).toBe(true)
   })
 })
@@ -314,19 +313,19 @@ describe('"same layout as the last photo"', () => {
     expect('order' in got && got.order.map((j) => found[j])).toEqual(moved)
   })
 
-  it('offers nothing for a different count of rings, or tubes that sit differently', () => {
-    expect(sameLayout(last, last.slice(0, 9))).toEqual({ why: 'This photo has 9 rings and the last one had 10.' })
+  it('gives nothing for a different count of rings, or tubes that sit differently', () => {
+    expect(sameLayout(last, last.slice(0, 9))).toEqual({ why: 'this photo has 9 rings and the last one had 10.' })
     const one = last.map((r, i) => (i === 4 ? disc(r.cx + 30, r.cy + 60) : r))
-    expect(sameLayout(last, one)).toEqual({ why: 'The tubes sit differently from the last photo.' })
+    expect(sameLayout(last, one)).toEqual({ why: 'the tubes sit differently from the last photo.' })
     const row = last.map((_, i) => disc(100 + i * 60, 100))
-    expect(sameLayout(last, row)).toEqual({ why: 'The tubes sit differently from the last photo.' })
+    expect(sameLayout(last, row)).toEqual({ why: 'the tubes sit differently from the last photo.' })
   })
 
-  it('offers nothing where a tube is about as near to two places of the last layout', () => {
+  it('gives nothing where a tube is about as near to two places of the last layout', () => {
     const row = Array.from({ length: 10 }, (_, i) => disc(100 + i * 60, 100))
     // Tubes 5 and 6 each halfway to the next place along.
     const slid = row.map((r, i) => (i === 4 || i === 5 ? disc(r.cx + 30, 100) : r))
-    expect(sameLayout(row, slid)).toEqual({ why: 'The tubes sit differently from the last photo.' })
+    expect(sameLayout(row, slid)).toEqual({ why: 'the tubes sit differently from the last photo.' })
   })
 
   it('places each tube by the tip of its liquid, so a tube filled less, its liquid lower, is still in its place', () => {
@@ -336,42 +335,55 @@ describe('"same layout as the last photo"', () => {
     const got = sameLayout(row, low)
     expect('order' in got && got.order).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
   })
+})
 
-  it('labels by place alone: a rack turned round gets + where + was, whatever tube is there now, which is why a person must confirm +', () => {
-    const row = Array.from({ length: 10 }, (_, i) => disc(100 + i * 60, 100))
-    // The same places, found right to left: + still goes to the leftmost ring.
-    const got = sameLayout(row, [...row].reverse())
-    expect('order' in got && got.order).toEqual([9, 8, 7, 6, 5, 4, 3, 2, 1, 0])
+describe('samples filled in from the last photo once + and − are clicked', () => {
+  const row = (n: number) => Array.from({ length: n }, (_, i) => disc(100 + i * 60, 100))
+  const grid = Array.from({ length: 10 }, (_, i) => disc(100 + (i % 5) * 60, 100 + Math.floor(i / 5) * 120))
+  /** Rings in place order and a rack's labels in that order: the rings in label order. */
+  const labelled = (rings: Region[], rack: string[]) => LABELS.slice(0, rack.length).map((l) => rings[rack.indexOf(l)])
+  const LABELS = ['+', '−', '1', '2', '3', '4', '5', '6', '7', '8']
+  /** The last photo labelled in rack order; this photo the same places with the rack turned round, or not; fill from clicks on its + and −. */
+  const fill = (places: Region[], rack: string[], turned: boolean) => {
+    const now = turned ? [...rack].reverse() : rack
+    const got = fillFrom(labelled(places, rack), places, now.indexOf('+'), now.indexOf('−'))
+    return 'order' in got ? { by: got.by, labels: got.order.map((k, i) => [now[k], LABELS[i]]) } : got
+  }
+  const right = (n: number) => LABELS.slice(0, n).map((l) => [l, l])
+  const cases: [string, Region[], string[]][] = [
+    // The review's rack: + in the middle, at the same place both ways round; only − tells them apart.
+    ['+ in the middle of seven', row(7), ['1', '2', '−', '+', '3', '4', '5']],
+    ['controls at the ends', row(10), LABELS],
+    ['controls side by side in the middle', row(10), ['1', '2', '3', '+', '−', '4', '5', '6', '7', '8']],
+    ['two rows of five', grid, LABELS],
+    ['a row of nine with + at its centre', row(9), ['−', '1', '2', '3', '+', '4', '5', '6', '7']],
+  ]
+  for (const [name, places, rack] of cases)
+    it(`gives each sample its own number, the rack as it was or turned round: ${name}`, () => {
+      expect(fill(places, rack, false)).toEqual({ by: 'layout', labels: right(rack.length) })
+      expect(fill(places, rack, true)).toEqual({ by: 'turned', labels: right(rack.length) })
+    })
+
+  it('fills in nothing where + and − are where neither way round has them, or the rings differ, or a tube is a close call', () => {
+    const last = labelled(row(10), LABELS)
+    expect(fillFrom(last, row(10), 3, 4)).toEqual({ why: "+ and − aren't where the last photo had them, as it was or turned round." })
+    // The controls swapped: neither way round has + there.
+    expect(fillFrom(last, row(10), 1, 0)).toEqual({ why: "+ and − aren't where the last photo had them, as it was or turned round." })
+    expect(fillFrom(last, row(9), 0, 1)).toEqual({ why: 'this photo has 9 rings and the last one had 10.' })
+    expect(fillFrom(last, grid, 0, 1)).toEqual({ why: 'the tubes sit differently from the last photo.' })
+    const slid = row(10).map((r, i) => (i === 4 || i === 5 ? disc(r.cx + 30, 100) : r))
+    expect(fillFrom(last, slid, 0, 1)).toEqual({ why: 'the tubes sit differently from the last photo.' })
   })
 
-  it('offers the last layout and the same turned round, and takes either only from a click on its +', () => {
-    // A row, and two rows of five: turned round, + goes to the far end, and the rest follow.
-    for (const layout of [Array.from({ length: 10 }, (_, i) => disc(100 + i * 60, 100)), last]) {
-      const offer = offerFrom(layout, layout)
-      expect('order' in offer && offer).toEqual({ order: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], turned: [9, 8, 7, 6, 5, 4, 3, 2, 1, 0] })
-      if (!('order' in offer)) return
-      expect(confirmOffer(offer, 0)).toEqual({ order: offer.order, by: 'layout' })
-      expect(confirmOffer(offer, 9)).toEqual({ order: offer.turned, by: 'turned' })
-      for (const k of [1, 2, 5, 8]) expect(confirmOffer(offer, k)).toBeUndefined()
-    }
-    // A layout that is not the same turned round offers no turned order.
-    const ell = [disc(100, 100), disc(160, 100), disc(220, 100), disc(100, 200)]
-    expect(offerFrom(ell, ell)).toEqual({ order: [0, 1, 2, 3] })
-  })
-
-  it("a rack turned round, its yellow and pink samples where the controls were, is read the right way round only once + is clicked where it now is", () => {
+  it("a rack turned round, its yellow and pink samples where the controls were, is read the right way round", () => {
     // Seed 0 photographed, then the row turned round: the tubes in reverse order along the same places.
     const shot = photograph(makeRun(0))
     const found = findRings(shot.img)
     const rings = shot.tubes.map(([x, y]) => found.find((r) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1)!)
     const turnedRings = [...rings].reverse() // label order on the turned rack: + at the far end
-    const offer = offerFrom(rings, rings)
-    expect('order' in offer).toBe(true)
-    if (!('order' in offer)) return
-    // The person clicks where + really is on the turned rack: the far end.
-    const yes = confirmOffer(offer, rings.indexOf(turnedRings[0]))
-    expect(yes?.by).toBe('turned')
-    expect(yes!.order.map((k) => rings[k])).toEqual(turnedRings)
+    const got = fillFrom(rings, rings, rings.indexOf(turnedRings[0]), rings.indexOf(turnedRings[1]))
+    expect('order' in got && got.by).toBe('turned')
+    expect('order' in got && got.order.map((k) => rings[k])).toEqual(turnedRings)
   })
 })
 

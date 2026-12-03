@@ -336,44 +336,16 @@ kbd {
   padding-top: 12px;
   border-top: 1px solid var(--rule);
 }
-.offer {
+/* Samples filled in from the last photo: said plainly, with the way back to labelling by hand. */
+.filled {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  align-items: flex-start;
+  gap: 8px;
   padding: 12px;
   border: 3px solid var(--ultra);
   border-radius: 10px;
-}
-.offer ul {
-  margin: 0;
-  padding-left: 1.25em;
-  font-weight: 500;
-}
-/* Offered labels are drawn dashed: nothing is labelled until + is clicked. */
-.offering .ring ellipse {
-  stroke-dasharray: 8 6;
-}
-.offer .controls {
-  display: flex;
-  gap: 16px;
-}
-.offer figure {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  font-weight: 700;
-}
-.offer figure .crop {
-  margin-block: auto;
-}
-.offer figure {
-  min-height: 110px;
-}
-.crop {
-  border: 1px solid var(--rule);
-  background-repeat: no-repeat;
+  font-weight: 600;
 }
 .calls ol {
   display: grid;

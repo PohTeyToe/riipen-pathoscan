@@ -1,5 +1,5 @@
 // The bulk reader's logic without the page: what a photo in the batch holds, the table's rows, the comparison
-// with a lab's own results, the CSV in and out, and the "same layout as the last photo" check. The reading itself
+// with a lab's own results, the CSV in and out, and the samples filled in from the last photo. The reading itself
 // is the field app's (src/app/reader.ts), unchanged, so a call here is the call a grower would see.
 
 import type { Region } from '../lib/find'
@@ -42,9 +42,9 @@ export interface Item {
   /** The labelled rings in label order (+, −, then samples 1 up), and their roles, from the order a person gave. */
   rings?: Region[]
   roles?: Role[]
-  /** How the labels were given: tube by tube, or as the last photo's layout (or that layout turned round), confirmed by a click on +. */
+  /** How the labels were given: tube by tube, or + and − clicked and the samples filled in from the last photo (as it was, or turned round). */
   labelledBy?: LabelledBy
-  /** When the labels were accepted: the latest is "the last photo" the layout offer compares with. */
+  /** When the labels were accepted: the latest is "the last photo" samples are filled in from. */
   labelledAt?: number
   /** Straight from readTubes. */
   read?: RunRead
@@ -56,8 +56,8 @@ export interface Item {
 export type LabelledBy = 'hand' | 'layout' | 'turned'
 export const LABELLED_WORD: Record<LabelledBy, string> = {
   hand: 'Tube by tube',
-  layout: "As the last photo's, + confirmed",
-  turned: "As the last photo's turned round, + confirmed",
+  layout: 'Samples as on the last photo, + and − clicked',
+  turned: 'Samples as on the last photo turned round, + and − clicked',
 }
 
 export type Own = 'pos' | 'neg'
@@ -504,7 +504,7 @@ export function tableCsv(rows: Row[]): string {
   return '\uFEFF' + [HEADER.map(cell), ...lines].map((l) => l.join(',')).join('\r\n') + '\r\n'
 }
 
-// ---- "Same layout as the last photo" ----
+// ---- Samples filled in from the last photo ----
 
 export type Layout = { order: number[] } | { why: string }
 
@@ -513,15 +513,12 @@ export type Layout = { order: number[] } | { why: string }
  * layout gives (indices into `rings`, + first). Each tube is placed by the tip of its liquid, which a fuller or
  * emptier tube doesn't move. Both sets are moved to a common centre and size, so a photo taken a little nearer
  * or to one side still matches. Each labelled ring must have one ring here within half the usual space between
- * tubes and nearer by a third of that space than any other, and no ring here may be claimed twice. A rack laid
- * out differently doesn't match, and neither does a different count. `turned`: the last layout turned round
- * (half a turn about its middle), as a rack turned round on the bench would be.
- *
- * Place alone can't tell which end of a rack the controls are at, so this only ever offers labels: a person
- * confirms them by clicking the positive control (offerFrom, confirmOffer).
+ * tubes and nearer by a third of that space than any other (no close calls), and no ring here may be claimed
+ * twice. `turned`: the last layout turned round (half a turn about its middle), as a rack turned round on the
+ * bench would be.
  */
 export function sameLayout(last: Region[], rings: Region[], turned = false): Layout {
-  if (last.length !== rings.length) return { why: `This photo has ${rings.length} rings and the last one had ${last.length}.` }
+  if (last.length !== rings.length) return { why: `this photo has ${rings.length} rings and the last one had ${last.length}.` }
   const norm = (rs: Region[], k: number) => {
     // Each tube by the middle of its liquid's lowest edge: the tip of the tube, where it sits in the rack. A
     // tube filled less has its liquid's middle lower, but its tip in the same place.
@@ -531,7 +528,7 @@ export function sameLayout(last: Region[], rings: Region[], turned = false): Lay
     return size > 0 ? at.map(([x, y]) => [(k * (x - mx)) / size, (k * (y - my)) / size]) : undefined
   }
   const [a, b] = [norm(last, turned ? -1 : 1), norm(rings, 1)]
-  const differ = { why: 'The tubes sit differently from the last photo.' }
+  const differ = { why: 'the tubes sit differently from the last photo.' }
   if (!a || !b) return differ
   const d = (p: number[], q: number[]) => Math.hypot(p[0] - q[0], p[1] - q[1])
   const space = median(a.map((p, i) => Math.min(...a.filter((_, j) => j !== i).map((q) => d(p, q)))))
@@ -545,29 +542,21 @@ export function sameLayout(last: Region[], rings: Region[], turned = false): Lay
   return { order }
 }
 
-/** Labels offered from the last photo: its layout's order, and the order if the rack was turned round, where that fits too. */
-export interface Offer {
-  order: number[]
-  turned?: number[]
-}
-
-/** The labels to offer on a photo from the last one's, or why there are none. */
-export function offerFrom(last: Region[], rings: Region[]): Offer | { why: string } {
-  const as = sameLayout(last, rings)
-  if ('why' in as) return as
-  const turned = sameLayout(last, rings, true)
-  return 'order' in turned && turned.order[0] !== as.order[0] ? { order: as.order, turned: turned.order } : { order: as.order }
-}
-
 /**
- * What a click on tube `k` (an index into the rings) says of an offer: the positive control is where the offer
- * put +, so its labels are right; or it is where + would be with the rack turned round, so the turned labels
- * are; or neither, and the photo is labelled by hand.
+ * The samples' labels from the last photo, once a person has clicked + (ring `pc`) and − (ring `nc`) here: the
+ * label order of the last photo as it was, or turned round, that puts + and − on exactly those rings. Only one
+ * may: none, or two that differ, and the samples are labelled by hand. Place alone can't see samples that
+ * changed places while the controls stayed put.
  */
-export function confirmOffer(offer: Offer, k: number): { order: number[]; by: LabelledBy } | undefined {
-  if (k === offer.order[0]) return { order: offer.order, by: 'layout' }
-  if (offer.turned && k === offer.turned[0]) return { order: offer.turned, by: 'turned' }
-  return undefined
+export function fillFrom(last: Region[], rings: Region[], pc: number, nc: number): { order: number[]; by: 'layout' | 'turned' } | { why: string } {
+  const ways = [false, true].map((turned) => ({ got: sameLayout(last, rings, turned), by: turned ? ('turned' as const) : ('layout' as const) }))
+  const fit = ways.flatMap(({ got, by }) => ('order' in got && got.order[0] === pc && got.order[1] === nc ? [{ order: got.order, by }] : []))
+  if (fit.length === 1) return fit[0]
+  // Half a turn leaves only the middle in place, so two ways can't both put + and − on the same two tubes; were
+  // a layout ever to, the samples could go either way, and are left to the person.
+  if (fit.length) return { why: 'the last photo fits here both ways round, so its samples could go either way.' }
+  const placed = ways.find((w) => 'order' in w.got)
+  return placed ? { why: "+ and − aren't where the last photo had them, as it was or turned round." } : (ways[0].got as { why: string })
 }
 
 /** The browser and its version from its user agent, as the export names it: browsers decode a JPEG a little differently. */

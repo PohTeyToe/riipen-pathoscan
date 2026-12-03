@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import type { Region } from '../lib/find'
 import { fixTap, LABELS, labelTap, MIN_TUBES, ROLES, tapInOrder, ZOOM, type Miss } from '../app/reader'
 import { Shot, type Ring } from '../app/Shot'
 import type { Batch } from './batch'
-import { CALL_WORD, confirmOffer, offerFrom, runWord, type Item, type Offer } from './model'
+import { CALL_WORD, fillFrom, runWord, type Item } from './model'
 
 /** What the page says after a click that changed nothing, and what to do instead. */
 export const missNote = (miss: Miss, stage: 'rings' | 'label', zoomed: boolean) => {
@@ -37,9 +37,9 @@ interface Props {
 /**
  * One photo: check the rings, then label the tubes in the order on the paper (+, −, then the samples), as the
  * field app's Photo screen does, with the same rules for a click (reader.ts). Roles come only from that order.
- * Where the rings sit as the last labelled photo's did, its labels are offered, drawn on the photo, and a person
- * confirms them by clicking the positive control: where the offer put +, or at the other end of a rack turned
- * round. Any other click labels by hand. So labels are only ever taken from a click on the photo on show.
+ * Labelling always starts with clicks on + and −. Then, where exactly one way round of the last labelled photo
+ * (as it was, or turned round) has + and − on those two tubes, its sample numbers are filled in (fillFrom), and
+ * the photo is read as any labelled in full. Else the samples are clicked by hand.
  */
 export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Props) {
   // The photo, decoded before it is shown: nothing here can be done to a photo not yet on the screen.
@@ -68,15 +68,19 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
   const [order, setOrder] = useState<number[]>([])
   const [miss, setMiss] = useState<Miss>()
   const [lastTap, setLastTap] = useState<[number, number]>()
-  /** Labels offered from the last photo, and from which; or why none were offered; or a note once a click turned one down. */
-  const [offer, setOffer] = useState<(Offer & { from: Item }) | { why: string }>()
+  /** The samples filled in from the last photo, and from which; or why they weren't. */
+  const [fill, setFill] = useState<{ by: 'layout' | 'turned'; from: string } | { why: string }>()
+  /** No filling in on this photo: the person cleared it to label by hand. */
+  const [byHand, setByHand] = useState(false)
+  /** A click that changed nothing while samples are filled in. */
+  const [locked, setLocked] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus({ preventScroll: true }), [stage, item.id])
 
   const n = tubes.length
   const readable = n >= MIN_TUBES && n <= LABELS.length
   const samples = n - 2
-  const offered = stage === 'label' && offer && 'order' in offer ? offer : undefined
+  const filled = stage === 'label' && fill && 'by' in fill ? fill : undefined
 
   const change = (to: Region[]) => {
     setUndo([...undo, tubes])
@@ -86,60 +90,61 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
     if (!readable || !url) return
     setMiss(undefined)
     setStage('label')
-    setOrder([])
-    const last = batch.lastLabelled()
-    if (!last?.rings || last.id === item.id) return setOffer(undefined)
-    const got = offerFrom(last.rings, tubes)
-    setOffer('why' in got ? { why: `Not labelled like the last photo: ${got.why}` } : { ...got, from: last })
+    labelled([])
   }
   const toRings = () => {
     setStage('rings')
-    setOrder([])
-    setOffer(undefined)
+    labelled([])
     setMiss(undefined)
   }
-  const read = (to: number[], by: Item['labelledBy']) => {
-    void batch.label(
-      item.id,
-      to.map((k) => tubes[k]),
-      ROLES.slice(0, n),
-      by,
-    )
-    next()
+  /** The labels now `to`. Once − is clicked, the samples are filled in from the last photo where it fits one way round. */
+  const labelled = (to: number[]) => {
+    setOrder(to)
+    setFill(undefined)
+    setLocked(false)
+    if (to.length !== 2 || order.length !== 1 || byHand) return
+    const last = batch.lastLabelled()
+    if (!last?.rings || last.id === item.id) return
+    const got = fillFrom(last.rings, tubes, to[0], to[1])
+    if ('why' in got) return setFill({ why: got.why })
+    setOrder(got.order)
+    setFill({ by: got.by, from: last.name })
   }
   const accept = () => {
-    if (stage === 'label' && !offered && order.length === n) read(order, 'hand')
-  }
-  /** A click on tube k, or on no tube (a miss), with labels offered: + confirmed, or labelling by hand from there. */
-  const answer = (k: number | Miss) => {
-    const yes = offered && typeof k === 'number' ? confirmOffer(offered, k) : undefined
-    if (yes) return read(yes.order, yes.by)
-    setOffer({ why: "That wasn't the tube the offer marked +, or the + of the same rack turned round, so the labels are yours to give: click the tubes in order." })
-    setMiss(typeof k === 'string' ? k : undefined)
-    setOrder(typeof k === 'number' ? [k] : [])
+    if (stage !== 'label' || order.length !== n) return
+    void batch.label(
+      item.id,
+      order.map((k) => tubes[k]),
+      ROLES.slice(0, n),
+      filled?.by ?? 'hand',
+    )
+    next()
   }
   const back = () => {
     setMiss(undefined)
     if (stage === 'rings' && undo.length) setTubes(undo[undo.length - 1]), setUndo(undo.slice(0, -1))
-    if (stage === 'label') setOrder(order.slice(0, -1))
+    if (stage === 'label' && filled) setLocked(true)
+    else if (stage === 'label') labelled(order.slice(0, -1))
   }
   const tap = (x: number, y: number, px: number) => {
     const w = item.width!
     setLastTap([x, y])
+    if (filled) return setLocked(true)
     const out = stage === 'rings' ? fixTap(tubes, item.found!, x, y, w, px) : labelTap(tubes, item.found!, order, x, y, w, px)
-    if (offered) return answer(typeof out === 'string' ? out : (out as number[])[0])
     setMiss(typeof out === 'string' ? out : undefined)
     if (typeof out === 'string') return
     if (stage === 'rings') change(out as Region[])
-    else setOrder(out as number[])
+    else labelled(out as number[])
   }
   const pick = (k: number) => {
     setMiss(undefined)
-    if (offered) answer(k)
+    if (filled) setLocked(true)
     else if (stage === 'rings') change(tubes.filter((_, j) => j !== k))
-    else setOrder(tapInOrder(order, k))
+    else labelled(tapInOrder(order, k))
   }
-  const clearLabels = () => (setOrder([]), setOffer(undefined), setMiss(undefined))
+  const clearLabels = () => (setByHand(false), setMiss(undefined), labelled([]))
+  /** The filled-in samples off, + and − kept, and the rest by hand. */
+  const handLabels = () => (setByHand(true), setOrder(order.slice(0, 2)), setFill(undefined), setLocked(false))
 
   // Keys, unless typing in a box or on a button a key would press anyway.
   const keys = useRef<(e: KeyboardEvent) => void>(undefined)
@@ -154,7 +159,7 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
       enter: editing ? (stage === 'rings' ? toLabels : accept) : undefined,
       backspace: editing ? back : undefined,
       escape: editing && stage === 'label' ? toRings : undefined,
-      c: editing && stage === 'label' ? clearLabels : undefined,
+      c: editing && stage === 'label' && !filled ? clearLabels : undefined,
       z: () => setZoomed(!zoomed),
       s: next,
       arrowright: next,
@@ -175,16 +180,21 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
 
   const rings: Ring[] = editing
     ? tubes.map((region, i) => {
-        if (offered) {
-          const label = LABELS[offered.order.indexOf(i)]
-          return { region, label, tone: label === '+' ? 'picked' : undefined, action: `Ring ${i + 1}, offered as ${label}: press if it is the positive control` }
-        }
         const label = stage === 'label' ? (LABELS[order.indexOf(i)] ?? '') : ''
         return {
           region,
           label,
           tone: label ? 'picked' : undefined,
-          action: stage === 'rings' ? `Ring ${i + 1}, press to remove` : label ? `Ring ${i + 1}, labelled ${label}: press to undo` : nextLabel ? `Ring ${i + 1}: press to label ${nextLabel}` : `Ring ${i + 1}`,
+          action:
+            stage === 'rings'
+              ? `Ring ${i + 1}, press to remove`
+              : filled
+                ? `Ring ${i + 1}, labelled ${label}`
+                : label
+                  ? `Ring ${i + 1}, labelled ${label}: press to undo`
+                  : nextLabel
+                    ? `Ring ${i + 1}: press to label ${nextLabel}`
+                    : `Ring ${i + 1}`,
         }
       })
     : (item.rings ?? []).map((region, i) => {
@@ -194,16 +204,14 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
 
   const heading2 = !editing
     ? statusLine(item)
-    : offered
-      ? 'Click the positive control (+)'
-      : stage === 'label'
+    : stage === 'label'
       ? `${order.length} of ${n} labelled`
       : n === LABELS.length
         ? `${n} tubes`
         : `${n} of ${LABELS.length} tubes`
 
   return (
-    <section className={offered ? 'label offering' : 'label'} aria-label="Photo">
+    <section className="label" aria-label="Photo">
       <div className="stage">
         {url && item.width ? (
           <Shot
@@ -228,40 +236,27 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
           {heading2}
         </h2>
         {editing && stage === 'rings' && <p className="note">{ringsNote(n)}</p>}
-        {editing && stage === 'label' && !offered && (
+        {editing && stage === 'label' && !filled && (
           <p className="note">
             Click the tubes in the order on the paper: +, −, then {samples === 1 ? '1' : `1 to ${samples}`}. Click a labelled tube to take its label off, and every label after it.
           </p>
         )}
-        {editing && stage === 'label' && offer && 'why' in offer && <p className="note quiet">{offer.why}</p>}
-        {offered && (
-          <div className="offer" role="status">
+        {editing && stage === 'label' && fill && 'why' in fill && <p className="note quiet">Samples not filled in: {fill.why}</p>}
+        {filled && (
+          <div className="filled" role="status">
             <p>
-              <strong>Labels from {offered.from.name}</strong> are drawn on this photo. Click the positive control (+) where it really is:
+              Samples {samples === 1 ? '1' : `1 to ${samples}`} filled in as on {filled.from}
+              {filled.by === 'turned' ? ', turned round' : ''}. Check them.
             </p>
-            <ul>
-              <li>on the + drawn: read with these labels</li>
-              {offered.turned && <li>at the other end: read with them turned round, as for a rack turned round</li>}
-              <li>anywhere else: that tube is +, and you label the rest</li>
-            </ul>
-            <p className="quiet">Only + is checked. Samples moved with the controls in place can't be seen: number samples in the rack's order.</p>
-            <div className="controls">
-              <figure>
-                <Crop url={url} region={tubes[offered.order[0]]} item={item} />
-                <figcaption>+ as drawn</figcaption>
-              </figure>
-              {offered.turned && (
-                <figure>
-                  <Crop url={url} region={tubes[offered.turned[0]]} item={item} />
-                  <figcaption>+ turned round</figcaption>
-                </figure>
-              )}
-            </div>
+            <p className="quiet">If samples changed places while + and − stayed put, the page can't know: label such a photo by hand.</p>
+            <button type="button" onClick={handLabels} {...still}>
+              Clear and label by hand
+            </button>
           </div>
         )}
         {editing && n < LABELS.length && readable && <p className="note quiet">A full kit has {LABELS.length - 2} samples. This photo will be read as {samples} sample{samples === 1 ? '' : 's'}.</p>}
         <p className="miss" role="status">
-          {miss && missNote(miss, stage, zoomed)}
+          {locked ? 'To change a label, press Clear and label by hand.' : miss && missNote(miss, stage, zoomed)}
         </p>
         <div className="buttons">
           {editing && stage === 'rings' && (
@@ -276,17 +271,19 @@ export function Label({ batch, item, where, zoomed, setZoomed, next, prev }: Pro
           )}
           {editing && stage === 'label' && (
             <>
-              {!offered && (
-                <button type="button" className="primary" disabled={order.length !== n} onClick={accept} {...still}>
-                  Read this photo <kbd>Enter</kbd>
-                </button>
+              <button type="button" className="primary" disabled={order.length !== n} onClick={accept} {...still}>
+                Read this photo <kbd>Enter</kbd>
+              </button>
+              {!filled && (
+                <>
+                  <button type="button" disabled={!order.length} onClick={back} {...still}>
+                    Take off the last label <kbd>Backspace</kbd>
+                  </button>
+                  <button type="button" disabled={!order.length} onClick={clearLabels} {...still}>
+                    Clear labels <kbd>C</kbd>
+                  </button>
+                </>
               )}
-              <button type="button" disabled={!order.length} onClick={back} {...still}>
-                Take off the last label <kbd>Backspace</kbd>
-              </button>
-              <button type="button" disabled={!order.length && !offered} onClick={clearLabels} {...still}>
-                {offered ? 'Label by hand' : 'Clear labels'} <kbd>C</kbd>
-              </button>
               <button type="button" onClick={toRings} {...still}>
                 Back to the rings <kbd>Esc</kbd>
               </button>
@@ -360,20 +357,4 @@ function Calls({ item }: { item: Item }) {
       </ol>
     </div>
   )
-}
-
-/** A tube cut from the kept photo, with a little paper round it, fitted in a CROP_PX box. */
-const CROP_PX = 84
-function Crop({ url, region, item }: { url?: string; region?: Region; item: Item }) {
-  if (!url || !region) return null
-  const [w, h] = [(region.x1 - region.x0) * 1.5 + 8, (region.y1 - region.y0) * 1.25 + 8]
-  const k = CROP_PX / Math.max(w, h)
-  const style: CSSProperties = {
-    width: w * k,
-    height: h * k,
-    backgroundImage: `url(${url})`,
-    backgroundSize: `${item.width! * k}px ${item.height! * k}px`,
-    backgroundPosition: `${-(region.cx - w / 2) * k}px ${-(region.cy - h / 2) * k}px`,
-  }
-  return <div className="crop" style={style} role="img" aria-label="The tube, larger" />
 }
