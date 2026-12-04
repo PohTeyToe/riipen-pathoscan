@@ -28,7 +28,7 @@ const local = (() => {
 })()
 
 describe.skipIf(!local)('against the local Supabase', () => {
-  const admin = createClient(local?.API_URL ?? '-', local?.SERVICE_ROLE_KEY ?? '-', { auth: { persistSession: false, autoRefreshToken: false } })
+  const admin = createClient(local?.API_URL ?? 'http://127.0.0.1', local?.SERVICE_ROLE_KEY ?? '-', { auth: { persistSession: false, autoRefreshToken: false } })
   const storage = new Map<string, string>()
   const runsDb = createStore('pathoscan-field', 'runs')
   const photosDb = createStore('pathoscan-photos', 'photos')
